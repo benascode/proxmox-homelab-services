@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+client localhost {
+	ipaddr = 127.0.0.1
+	secret = {{ radius_secret }}
+}
+{% for c in freeradius_clients %}
+
+client {{ c.name }} {
+	ipaddr = {{ c.network }}
+	secret = {{ radius_secret }}
+	require_message_authenticator = yes
+}
+{% endfor %}

@@ -1,0 +1,141 @@
+---
+################################################################################
+# GitLab CI/CD Pipeline (fallback to GitHub Actions)
+# Project:     proxmox-homelab-services - Infrastructure & Configuration Automation
+# Description: Same jobs, tools and variable names as .github/workflows/:
+#              lint + tests, then OpenTofu plan/apply -> Ansible -> Proxmox
+#              metric server on main. State: PostgreSQL on the runner
+#              (pvelabctl pve state-db), encrypted with STATE_PASSPHRASE.
+#              Deploy jobs run on the self-hosted shell runner (tag
+#              proxmox-runner, Go preinstalled) created by
+#              "pvelabctl pve runner --ci gitlab"; mark it "protected" so
+#              that only protected branches reach it (it can write the
+#              state). Validate jobs need a separate runner with tag
+#              pvelab-validate (shell or docker, Go installed) that has
+#              no access to the lab. CI/CD variables: masked,
+#              protected, environment scope "production".
+################################################################################
+
+variables:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  TOOLS_DIR: ${CI_BUILDS_DIR}/.pvelab-tools
+  TOOLS_ARGS: "" # validate jobs add --dev (lint/test tools)
+  TF_PLUGIN_CACHE_DIR: ${CI_BUILDS_DIR}/.tofu-plugin-cache
+  # State backend on the runner: Unix socket, peer authentication.
+  PG_CONN_STR: postgres:///tofu_state?host=/var/run/postgresql&sslmode=disable
+  PVELABCTL: ${CI_PROJECT_DIR}/.pvelabctl
+  # CI/CD variables (masked): STATE_PASSPHRASE, PM_API_URL, PM_API_TOKEN_ID,
+  # PM_API_TOKEN_SECRET, LXC_ROOT_PASSWORD, GRAFANA_ADMIN_PASSWORD,
+  # PORTAINER_ADMIN_PASSWORD, DESKTOP_PASSWORD, RADIUS_SECRET,
+  # RADIUS_USER_PASSWORD, UNIFI_MONGO_PASSWORD, UNIFI_MONGO_ROOT_PASSWORD,
+  # MAIL_PASSWORD; optional MAIL_RELAYHOST, MAIL_RELAY_USER,
+  # MAIL_RELAY_PASSWORD,
+  # PVE_NODE (node name; empty = the only node of the host)
+  TF_VAR_pm_api_url: ${PM_API_URL}
+  TF_VAR_pm_api_token_id: ${PM_API_TOKEN_ID}
+  TF_VAR_pm_api_token_secret: ${PM_API_TOKEN_SECRET}
+  TF_VAR_lxc_root_password: ${LXC_ROOT_PASSWORD}
+  TF_VAR_state_passphrase: ${STATE_PASSPHRASE}
+  ANSIBLE_FORCE_COLOR: "true"
+
+default:
+  tags: [proxmox-runner]
+  before_script:
+    - mkdir -p "$TF_PLUGIN_CACHE_DIR"
+    # Separate assignment so a failing installer fails the job.
+    - go -C go build -trimpath -o "$PVELABCTL" ./cmd/pvelabctl
+    - TOOLS_PATH="$("$PVELABCTL" tools install --dir "$TOOLS_DIR" $TOOLS_ARGS)"
+    - export PATH="$(printf '%s' "$TOOLS_PATH" | tr '\n' ':'):$PATH"
+    - export TF_VAR_ansible_ssh_key_file="$HOME/.ssh/ansible_id_ed25519"
+
+stages:
+  - validate
+  - apply
+  - deploy
+  - destroy
+
+# --- validate ----------------------------------------------------------------
+validate:lint:
+  stage: validate
+  tags: [pvelab-validate] # never the production runner
+  variables:
+    TOOLS_ARGS: --dev
+    TF_VAR_state_passphrase: not-a-secret-passphrase
+  script:
+    - (cd go && golangci-lint run ./...)
+    - yamllint -s .
+    - tofu fmt -check -recursive terraform
+    - tofu -chdir=terraform init -backend=false -lockfile=readonly
+    - tofu -chdir=terraform validate
+    - (cd terraform && tflint --init && tflint -f compact)
+    - (cd ansible && ansible-lint)
+    - (cd ansible && ansible-playbook --syntax-check -i localhost, playbooks/site.yml)
+
+validate:test:
+  stage: validate
+  tags: [pvelab-validate] # never the production runner
+  variables:
+    TOOLS_ARGS: --dev
+    TF_VAR_state_passphrase: not-a-secret-passphrase
+  script:
+    # The tests mock their own node; a PVE_NODE of the run must not leak in.
+    - unset PVE_NODE TF_VAR_pve_node
+    - go -C go test ./...
+    - tofu -chdir=terraform init -backend=false -lockfile=readonly
+    - tofu -chdir=terraform test
+
+# --- apply / deploy (main only) ----------------------------------------------
+# Plan and apply in one job: the plan file contains secrets and must not
+# become a downloadable artifact.
+tofu:apply:
+  stage: apply
+  resource_group: production
+  environment:
+    name: production
+    on_stop: tofu:destroy
+    action: start
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - export TF_VAR_pve_node="${PVE_NODE:-}"
+    - tofu -chdir=terraform init -lockfile=readonly
+    - tofu -chdir=terraform plan -out=tfplan
+    - tofu -chdir=terraform apply -parallelism=1 tfplan
+  after_script:
+    - rm -f terraform/tfplan
+  artifacts:
+    paths: [ansible/inventory/hosts.yml]
+    expire_in: 1 day
+    access: developer
+
+ansible:deploy:
+  stage: deploy
+  resource_group: production
+  # Production-scoped CI/CD variables (Grafana password, PM_API_*).
+  environment:
+    name: production
+    action: access
+  needs:
+    - job: tofu:apply
+      artifacts: true
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - (cd ansible && ansible-playbook -i inventory/hosts.yml playbooks/site.yml)
+    - '"$PVELABCTL" metrics register'
+
+# --- destroy (manual) ---------------------------------------------------------
+tofu:destroy:
+  stage: destroy
+  resource_group: production
+  needs: []
+  environment:
+    name: production
+    action: stop
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+  script:
+    - tofu -chdir=terraform init -lockfile=readonly
+    - tofu -chdir=terraform destroy -auto-approve

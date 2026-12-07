@@ -1,0 +1,146 @@
+---
+# XFCE + Firefox ESR, reachable via RDP (xrdp, port 3389). Debian packages
+# follow the distribution's security updates and are not pinned.
+- name: Check the desktop password (12 characters or more)
+  ansible.builtin.assert:
+    that:
+      - desktop_password | length >= 12
+      - desktop_password | length <= 256
+      - desktop_password is not search('[\r\n]')
+    fail_msg: DESKTOP_PASSWORD must have 12 to 256 characters and a single line
+    quiet: true
+  no_log: true
+
+# xrdp must not start before its login policy below is in place.
+- name: Install XFCE, xrdp and Firefox ESR
+  ansible.builtin.apt:
+    name: "{{ desktop_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+    policy_rc_d: 101
+
+# light-locker needs LightDM and leaves RDP sessions black on reconnect.
+- name: Remove the screen locker
+  ansible.builtin.apt:
+    name: light-locker
+    state: absent
+
+# Hashed on the runner: the plaintext never leaves it. Deterministic salt
+# per host, so the hash only changes with the password.
+- name: Hash the desktop password
+  ansible.builtin.command:
+    cmd: openssl passwd -6 -salt {{ (inventory_hostname | hash('sha256'))[:16] }} -stdin
+    stdin: "{{ desktop_password }}"
+  delegate_to: localhost
+  become: false
+  register: desktop_password_hash
+  changed_when: false
+  no_log: true
+
+# Only members of this group may open an RDP session.
+- name: Create the RDP login group
+  ansible.builtin.group:
+    name: "{{ desktop_rdp_group }}"
+    system: true
+
+- name: Create the desktop user (no sudo)
+  ansible.builtin.user:
+    name: "{{ desktop_user }}"
+    shell: /bin/bash
+    groups: "{{ desktop_rdp_group }}"
+    append: true
+    password: "{{ desktop_password_hash.stdout }}"
+    update_password: always
+  no_log: true
+
+# xrdp starts /etc/X11/Xsession, which runs x-session-manager.
+- name: Read the session manager
+  ansible.builtin.command: update-alternatives --query x-session-manager
+  register: desktop_session_manager
+  changed_when: false
+
+- name: Start XFCE in RDP sessions
+  ansible.builtin.command: update-alternatives --set x-session-manager /usr/bin/xfce4-session
+  when: >-
+    desktop_session_manager.stdout is not
+    search('^Value: /usr/bin/xfce4-session$', multiline=True)
+  changed_when: true
+
+# The desktop user logs in via RDP only; SSH stays key-only for debian.
+- name: Deny SSH logins of the desktop user
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/20-deny-desktop.conf
+    content: "DenyUsers {{ desktop_user }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload sshd
+
+# xrdp reads its TLS key from the ssl-cert group (Debian snakeoil cert).
+# create_home: false - the home of xrdp is its runtime directory /run/xrdp;
+# creating it here (mode 0700) would lock the X server out of its socket.
+- name: Let xrdp read the TLS key
+  ansible.builtin.user:
+    name: xrdp
+    groups: ssl-cert
+    append: true
+    create_home: false
+  notify: Restart xrdp
+
+- name: Restrict RDP logins to the desktop group
+  ansible.builtin.lineinfile:
+    path: /etc/xrdp/sesman.ini
+    regexp: "^{{ item.key }}="
+    line: "{{ item.key }}={{ item.value }}"
+    insertafter: '^\[Security\]'
+  loop:
+    - {key: AllowRootLogin, value: "false"}
+    - {key: TerminalServerUsers, value: "{{ desktop_rdp_group }}"}
+    - {key: AlwaysGroupCheck, value: "true"}
+  notify: Restart xrdp
+
+# Only local Xorg sessions: the VNC/RDP proxy profiles would let WAN
+# clients reach other LAN hosts without the group check.
+- name: Remove the xrdp proxy session profiles
+  ansible.builtin.replace:
+    path: /etc/xrdp/xrdp.ini
+    regexp: '^\[(Xvnc|vnc-any|neutrinordp-any)\]\n(?:(?!\[).*\n?)*'
+    replace: ''
+  notify: Restart xrdp
+
+# TLS only: no legacy RDP encryption.
+- name: Require TLS for RDP
+  ansible.builtin.lineinfile:
+    path: /etc/xrdp/xrdp.ini
+    regexp: '^security_layer='
+    line: security_layer=tls
+  notify: Restart xrdp
+
+- name: Enable and start xrdp
+  ansible.builtin.systemd_service:
+    name: xrdp
+    state: started
+    enabled: true
+
+- name: Apply the xrdp configuration
+  ansible.builtin.meta: flush_handlers
+
+# Compare it with the fingerprint your RDP client shows on first connect.
+- name: Read the RDP certificate fingerprint
+  ansible.builtin.command: openssl x509 -noout -fingerprint -sha256 -in /etc/ssl/certs/ssl-cert-snakeoil.pem
+  register: desktop_rdp_fingerprint
+  changed_when: false
+
+- name: Show the RDP certificate fingerprint
+  ansible.builtin.debug:
+    msg: "RDP certificate {{ desktop_rdp_fingerprint.stdout }}"
+
+# Checked from the runner: proves that the OPNsense port forward target answers.
+- name: Wait for RDP
+  ansible.builtin.wait_for:
+    host: "{{ ansible_host }}"
+    port: 3389
+    timeout: 120
+  delegate_to: localhost

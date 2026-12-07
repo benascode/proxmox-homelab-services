@@ -1,0 +1,9 @@
+---
+# Pinned package version (apt.grafana.com).
+grafana_version: "13.3.2"
+grafana_mimir_url: "http://{{ mimir_host }}:{{ mimir_http_port }}/prometheus"
+grafana_loki_url: "http://{{ loki_host }}:{{ loki_http_port }}"
+grafana_dashboards_dir: /var/lib/grafana/dashboards
+grafana_dashboards:
+  - proxmox-dashboard.json
+  - loki-dashboard.json

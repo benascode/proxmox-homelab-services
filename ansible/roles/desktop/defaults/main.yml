@@ -1,0 +1,12 @@
+---
+# Unprivileged desktop user for RDP (no sudo, no SSH login).
+desktop_user: desktop
+desktop_rdp_group: tsusers
+desktop_packages:
+  - xfce4
+  - xfce4-terminal
+  - xrdp
+  - xorgxrdp
+  - dbus-x11
+  - firefox-esr
+  - fonts-dejavu

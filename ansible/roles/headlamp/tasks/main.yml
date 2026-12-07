@@ -1,0 +1,44 @@
+---
+# Runs on the first control plane node after every node joined.
+- name: Wait until every node is ready
+  ansible.builtin.command:
+    argv: "{{ ['kubectl', 'wait', '--for=condition=Ready', '--timeout=10m'] + (groups['k8s'] | map('regex_replace', '^', 'node/') | list) }}"
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  changed_when: false
+
+- name: Read the deployed Headlamp release
+  ansible.builtin.command: helm list --namespace {{ headlamp_namespace }} --filter '^headlamp$' --output json
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: headlamp_release
+  changed_when: false
+
+# The chart creates the service account "headlamp" bound to cluster-admin;
+# log in with a token: kubectl -n headlamp create token headlamp
+- name: Install Headlamp {{ headlamp_version }}
+  ansible.builtin.command: >-
+    helm upgrade --install headlamp headlamp
+    --repo {{ headlamp_repo }} --version {{ headlamp_version }}
+    --namespace {{ headlamp_namespace }} --create-namespace
+    --set service.type=NodePort
+    --set service.nodePort={{ headlamp_node_port }}
+    --wait --timeout 10m
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  when: >-
+    headlamp_release.stdout | from_json
+    | selectattr('chart', 'equalto', 'headlamp-' ~ headlamp_version)
+    | selectattr('status', 'equalto', 'deployed') | list | length == 0
+  changed_when: true
+
+# Checked from the runner: proves that LAN clients reach the UI.
+- name: Wait for the Headlamp web interface
+  ansible.builtin.uri:
+    url: "http://{{ ansible_host }}:{{ headlamp_node_port }}/"
+  delegate_to: localhost
+  become: false
+  register: headlamp_status
+  until: headlamp_status.status == 200
+  retries: 30
+  delay: 5

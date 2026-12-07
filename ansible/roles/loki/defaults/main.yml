@@ -1,0 +1,7 @@
+---
+# Pinned package version (apt.grafana.com).
+loki_version: "3.7.10"
+loki_grpc_port: 9096
+loki_data_dir: /var/lib/loki
+# How long logs are kept (enforced by the compactor).
+loki_retention: 168h

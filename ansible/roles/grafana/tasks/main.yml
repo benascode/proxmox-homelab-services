@@ -1,0 +1,75 @@
+---
+- name: Install Grafana {{ grafana_version }}
+  ansible.builtin.apt:
+    name: "grafana={{ grafana_version }}"
+    state: present
+    allow_change_held_packages: true
+  notify: Restart Grafana
+
+# Keeps the "upgrade dist" of the base role from moving past the pin.
+- name: Hold grafana at the pinned version
+  ansible.builtin.dpkg_selections:
+    name: grafana
+    selection: hold
+
+- name: Require the Grafana admin password
+  ansible.builtin.assert:
+    that: grafana_admin_password | default('') | length > 0
+    fail_msg: GRAFANA_ADMIN_PASSWORD must be set
+    quiet: true
+  no_log: true
+
+# Set before the first start: Grafana creates the admin user with this
+# password when it initialises its database (no admin/admin window).
+- name: Set the initial admin password
+  ansible.builtin.lineinfile:
+    path: /etc/grafana/grafana.ini
+    insertafter: '^\[security\]'
+    regexp: '^;?\s*admin_password\s*='
+    line: "admin_password = {{ grafana_admin_password }}"
+    owner: root
+    group: grafana
+    mode: "0640"
+  no_log: true
+
+- name: Provision the Mimir and Loki datasources
+  ansible.builtin.template:
+    src: datasources.yml.j2
+    dest: /etc/grafana/provisioning/datasources/homelab.yml
+    owner: root
+    group: grafana
+    mode: "0640"
+  notify: Restart Grafana
+
+- name: Create the dashboard directory
+  ansible.builtin.file:
+    path: "{{ grafana_dashboards_dir }}"
+    state: directory
+    owner: grafana
+    group: grafana
+    mode: "0755"
+
+- name: Copy the dashboards
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ grafana_dashboards_dir }}/{{ item }}"
+    owner: grafana
+    group: grafana
+    mode: "0644"
+  loop: "{{ grafana_dashboards }}"
+  notify: Restart Grafana
+
+- name: Provision the dashboards
+  ansible.builtin.template:
+    src: dashboards.yml.j2
+    dest: /etc/grafana/provisioning/dashboards/homelab.yml
+    owner: root
+    group: grafana
+    mode: "0640"
+  notify: Restart Grafana
+
+- name: Enable and start Grafana
+  ansible.builtin.systemd_service:
+    name: grafana-server
+    state: started
+    enabled: true

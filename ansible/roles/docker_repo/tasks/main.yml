@@ -1,0 +1,15 @@
+---
+# Official Docker apt repository (Docker CE, containerd.io). python3-debian
+# comes from the base role.
+- name: Add the Docker repository (deb822, key scoped to this repository)
+  ansible.builtin.deb822_repository:
+    name: docker
+    uris: "{{ docker_repo_url }}"
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: stable
+    signed_by: "{{ docker_repo_key_url }}"
+  notify: Refresh apt cache
+
+# The packages of this repository are installed right after this role.
+- name: Refresh the apt cache now if the repository was added
+  ansible.builtin.meta: flush_handlers

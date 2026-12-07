@@ -1,0 +1,36 @@
+# --- OpenTofu ---
+.terraform/
+*.tfstate
+*.tfstate.backup
+tfplan
+
+# --- Credentials and keys (never commit) ---
+*.tfvars
+*.tfvars.json
+.env
+*.iso
+*.pem
+iac
+iac.pub
+ansible_id_ed25519
+ansible_id_ed25519.pub
+
+# --- Generated during a pipeline run ---
+ansible/inventory/hosts.yml
+
+# --- Local tooling and caches ---
+.tools/
+.ansible/
+__pycache__/
+
+# --- OS files ---
+.DS_Store
+Thumbs.db
+
+# --- pvelabctl build output ---
+.pvelabctl
+dist/
+
+# --- Copied in by the release workflow (go:embed) ---
+go/internal/config/embedded/*.xml
+go/internal/config/embedded/*.yml

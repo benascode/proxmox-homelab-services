@@ -1,0 +1,49 @@
+---
+- name: Install Loki {{ loki_version }}
+  ansible.builtin.apt:
+    name: "loki={{ loki_version }}"
+    state: present
+    allow_change_held_packages: true
+  notify: Restart Loki
+
+# Keeps the "upgrade dist" of the base role from moving past the pin.
+- name: Hold loki at the pinned version
+  ansible.builtin.dpkg_selections:
+    name: loki
+    selection: hold
+
+- name: Create the data directories
+  ansible.builtin.file:
+    path: "{{ loki_data_dir }}/{{ item }}"
+    state: directory
+    owner: loki
+    group: nogroup
+    mode: "0750"
+  loop: [chunks, rules, compactor]
+
+# The packaged unit runs "loki -config.file /etc/loki/config.yml".
+- name: Deploy the Loki configuration
+  ansible.builtin.template:
+    src: config.yml.j2
+    dest: /etc/loki/config.yml
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Loki
+
+- name: Enable and start Loki
+  ansible.builtin.systemd_service:
+    name: loki
+    state: started
+    enabled: true
+
+- name: Flush handlers so that the readiness check sees the final config
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait until Loki is ready
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ loki_http_port }}/ready"
+  register: loki_ready
+  until: loki_ready.status == 200
+  retries: 30
+  delay: 5

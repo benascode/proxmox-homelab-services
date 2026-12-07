@@ -1,0 +1,48 @@
+# {{ ansible_managed }}
+compatibility_level = 3.10
+myhostname = {{ inventory_hostname }}.{{ mail_domain }}
+mydomain = {{ mail_domain }}
+myorigin = $mydomain
+mydestination = localhost
+mynetworks = {{ mail_mynetworks | join(' ') }}
+inet_interfaces = all
+inet_protocols = ipv4
+smtpd_banner = $myhostname ESMTP
+biff = no
+append_dot_mydomain = no
+alias_maps = hash:/etc/aliases
+alias_database = hash:/etc/aliases
+
+# Mailboxes: delivered to Dovecot over LMTP.
+virtual_mailbox_domains = {{ mail_domain }}
+virtual_mailbox_maps = hash:/etc/postfix/vmailbox
+virtual_transport = lmtp:unix:private/dovecot-lmtp
+
+# TLS (certificate of the lab PKI).
+smtpd_tls_chain_files = {{ mail_cert_dir }}/key.pem, {{ mail_cert_dir }}/cert.pem
+smtpd_tls_security_level = may
+smtpd_tls_mandatory_protocols = >=TLSv1.2
+smtpd_tls_protocols = >=TLSv1.2
+smtp_tls_security_level = {{ 'secure' if mail_relayhost else 'may' }}
+smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt
+
+# Logins are checked by Dovecot; only on submission (master.cf).
+smtpd_sasl_type = dovecot
+smtpd_sasl_path = private/auth
+smtpd_sasl_auth_enable = no
+smtpd_relay_restrictions = permit_mynetworks, permit_sasl_authenticated, reject_unauth_destination
+smtpd_recipient_restrictions = reject_non_fqdn_recipient, reject_unknown_recipient_domain
+message_size_limit = 52428800
+
+{% if mail_relayhost %}
+# Outgoing mail through a smarthost: its certificate must be valid for
+# its name (security level "secure" above), or the login
+# (MAIL_RELAY_PASSWORD) is not sent.
+relayhost = {{ mail_relayhost }}
+smtp_tls_secure_cert_match = nexthop
+{% if mail_relay_user %}
+smtp_sasl_auth_enable = yes
+smtp_sasl_password_maps = hash:/etc/postfix/sasl_passwd
+smtp_sasl_security_options = noanonymous
+{% endif %}
+{% endif %}

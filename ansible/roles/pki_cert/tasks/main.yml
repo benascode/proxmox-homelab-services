@@ -1,0 +1,81 @@
+---
+# Sets pki_cert_issued (changed when a new certificate was written), so
+# the calling role can reload its service.
+- name: Trust the lab root CA (needed for the check below)
+  ansible.builtin.include_role:
+    name: pki_trust
+
+- name: Create the certificate directory
+  ansible.builtin.file:
+    path: "{{ pki_cert_dir }}"
+    state: directory
+    owner: root
+    group: "{{ pki_cert_group }}"
+    mode: "0750"
+
+# Reissue unless the certificate chains to the current root CA, matches
+# name and address, belongs to the key and is valid long enough.
+- name: Check the current certificate
+  ansible.builtin.shell:
+    cmd: >-
+      set -e;
+      c={{ pki_cert_dir }}/{{ pki_cert_file }}; k={{ pki_cert_dir }}/{{ pki_cert_key_file }};
+      openssl x509 -noout -checkend {{ pki_cert_renew_before }} -in "$c";
+      openssl verify -CAfile {{ pki_trust_file }} -untrusted "$c"
+      -verify_hostname {{ pki_cert_common_name }}
+      {% for ip in pki_cert_ip_sans %}-verify_ip {{ ip }} {% endfor %}"$c";
+      [ "$(openssl x509 -noout -pubkey -in "$c")" = "$(openssl pkey -pubout -in "$k")" ]
+    executable: /bin/bash
+  register: pki_cert_check
+  changed_when: false
+  failed_when: false
+
+- name: Issue a new certificate
+  when: pki_cert_check.rc != 0
+  block:
+    - name: Request the certificate from Vault
+      ansible.builtin.command:
+        cmd: /usr/local/sbin/pki-issue
+        stdin: >-
+          {{ {'common_name': pki_cert_common_name,
+              'alt_names': pki_cert_alt_names | join(','),
+              'ip_sans': pki_cert_ip_sans | join(','),
+              'ttl': pki_cert_ttl} | to_json }}
+      delegate_to: "{{ vault_host }}"
+      register: pki_cert_response
+      changed_when: true
+      no_log: true
+
+    - name: Parse the response
+      ansible.builtin.set_fact:
+        pki_cert_data: "{{ (pki_cert_response.stdout | from_json).data }}"
+      no_log: true
+
+    - name: Write the private key
+      ansible.builtin.copy:
+        content: "{{ pki_cert_data.private_key }}\n"
+        dest: "{{ pki_cert_dir }}/{{ pki_cert_key_file }}"
+        owner: "{{ pki_cert_owner }}"
+        group: "{{ pki_cert_group }}"
+        mode: "0640"
+      no_log: true
+
+    - name: Write the certificate chain
+      ansible.builtin.copy:
+        content: "{{ ([pki_cert_data.certificate] + pki_cert_data.ca_chain) | join('\n') }}\n"
+        dest: "{{ pki_cert_dir }}/{{ pki_cert_file }}"
+        owner: "{{ pki_cert_owner }}"
+        group: "{{ pki_cert_group }}"
+        mode: "0644"
+      register: pki_cert_issued
+
+# Owner and mode are reconciled on every run.
+- name: Set owner and mode of key and certificate
+  ansible.builtin.file:
+    path: "{{ pki_cert_dir }}/{{ item.file }}"
+    owner: "{{ pki_cert_owner }}"
+    group: "{{ pki_cert_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {file: "{{ pki_cert_key_file }}", mode: "0640"}
+    - {file: "{{ pki_cert_file }}", mode: "0644"}

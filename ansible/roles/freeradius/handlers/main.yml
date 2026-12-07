@@ -1,0 +1,9 @@
+---
+- name: Refresh apt cache
+  ansible.builtin.apt:
+    update_cache: true
+
+- name: Restart FreeRADIUS
+  ansible.builtin.systemd_service:
+    name: freeradius
+    state: restarted

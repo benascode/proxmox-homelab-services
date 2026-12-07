@@ -1,0 +1,150 @@
+---
+# Plans, applies or destroys the lab on the self-hosted runner in the
+# Proxmox LAN (GitHub-hosted runners cannot reach the host). Apply also
+# configures all guests with Ansible and registers the Alloy gateway as
+# OpenTelemetry metric server. State: PostgreSQL on the runner container
+# (pvelabctl pve state-db), encrypted by OpenTofu with STATE_PASSPHRASE.
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: OpenTofu action
+        type: choice
+        required: true
+        options: [plan, apply, destroy]
+      pve_node:
+        description: Proxmox node name (empty = the only node of the host)
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run at a time against the lab; never cancel a running apply.
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # The self-hosted runner only ever runs main: a dispatch from another
+    # branch is skipped before it reaches the runner (the environment
+    # additionally allows only main).
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, proxmox-runner]
+    environment: production
+    timeout-minutes: 60
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      # State backend on the runner: Unix socket, peer authentication.
+      PG_CONN_STR: postgres:///tofu_state?host=/var/run/postgresql&sslmode=disable
+      TF_VAR_state_passphrase: ${{ secrets.STATE_PASSPHRASE }}
+      PM_API_URL: ${{ secrets.PM_API_URL }}
+      PM_API_TOKEN_ID: ${{ secrets.PM_API_TOKEN_ID }}
+      PM_API_TOKEN_SECRET: ${{ secrets.PM_API_TOKEN_SECRET }}
+      # Optional: pins the API certificate for pvelabctl (SHA-256).
+      PVE_FINGERPRINT: ${{ secrets.PVE_FINGERPRINT }}
+      # Optional run input: node name (empty = the only node of the host).
+      PVE_NODE: ${{ inputs.pve_node }}
+      TF_VAR_pve_node: ${{ inputs.pve_node }}
+      TF_VAR_pm_api_token_secret: ${{ secrets.PM_API_TOKEN_SECRET }}
+      TF_VAR_lxc_root_password: ${{ secrets.LXC_ROOT_PASSWORD }}
+    steps:
+      - name: Mask configuration values
+        run: |
+          echo "::add-mask::$PM_API_URL"
+          echo "::add-mask::$PM_API_TOKEN_ID"
+      - name: Check configuration
+        env:
+          ACTION: ${{ inputs.action }}
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+          PORTAINER_ADMIN_PASSWORD: ${{ secrets.PORTAINER_ADMIN_PASSWORD }}
+          DESKTOP_PASSWORD: ${{ secrets.DESKTOP_PASSWORD }}
+          RADIUS_SECRET: ${{ secrets.RADIUS_SECRET }}
+          RADIUS_USER_PASSWORD: ${{ secrets.RADIUS_USER_PASSWORD }}
+          UNIFI_MONGO_PASSWORD: ${{ secrets.UNIFI_MONGO_PASSWORD }}
+          UNIFI_MONGO_ROOT_PASSWORD: ${{ secrets.UNIFI_MONGO_ROOT_PASSWORD }}
+          MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+        run: |
+          missing=0
+          check() { [ -n "$2" ] || { echo "::error::$1 is not set in environment production"; missing=1; }; }
+          check STATE_PASSPHRASE "$TF_VAR_state_passphrase"
+          check PM_API_URL "$PM_API_URL"
+          check PM_API_TOKEN_ID "$PM_API_TOKEN_ID"
+          check PM_API_TOKEN_SECRET "$PM_API_TOKEN_SECRET"
+          check LXC_ROOT_PASSWORD "$TF_VAR_lxc_root_password"
+          # Only Ansible (apply) needs it; plan and destroy run without.
+          if [ "$ACTION" = apply ]; then
+            check GRAFANA_ADMIN_PASSWORD "$GRAFANA_ADMIN_PASSWORD"
+            check PORTAINER_ADMIN_PASSWORD "$PORTAINER_ADMIN_PASSWORD"
+            for name in DESKTOP_PASSWORD RADIUS_SECRET RADIUS_USER_PASSWORD \
+                UNIFI_MONGO_PASSWORD UNIFI_MONGO_ROOT_PASSWORD MAIL_PASSWORD; do
+              check "$name" "${!name}"
+            done
+            for name in PORTAINER_ADMIN_PASSWORD DESKTOP_PASSWORD RADIUS_USER_PASSWORD MAIL_PASSWORD; do
+              value="${!name}"
+              if [ -n "$value" ] && [ "${#value}" -lt 12 ]; then
+                echo "::error::$name needs at least 12 characters"; missing=1
+              fi
+            done
+          fi
+          exit "$missing"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: Build pvelabctl
+        run: go -C go build -trimpath -o "$RUNNER_TEMP/pvelabctl" ./cmd/pvelabctl
+      - name: Install pinned tools
+        # Cached in the runner user's home - checkout cleans the workspace.
+        run: '"$RUNNER_TEMP/pvelabctl" tools install --dir "$HOME/.cache/pvelab-tools" >> "$GITHUB_PATH"'
+      - name: Prepare run environment
+        run: |
+          mkdir -p "$HOME/.cache/tofu-plugins"
+          {
+            echo "TF_PLUGIN_CACHE_DIR=$HOME/.cache/tofu-plugins"
+            echo "TF_VAR_pm_api_url=$PM_API_URL"
+            echo "TF_VAR_pm_api_token_id=$PM_API_TOKEN_ID"
+            echo "TF_VAR_ansible_ssh_key_file=$HOME/.ssh/ansible_id_ed25519"
+          } >> "$GITHUB_ENV"
+      - name: tofu init
+        run: tofu -chdir=terraform init -lockfile=readonly
+      - name: tofu plan
+        if: inputs.action != 'destroy'
+        run: tofu -chdir=terraform plan -out=tfplan
+      - name: tofu apply
+        if: inputs.action == 'apply'
+        run: tofu -chdir=terraform apply -parallelism=1 tfplan
+      - name: ansible-playbook
+        if: inputs.action == 'apply'
+        env:
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+          PORTAINER_ADMIN_PASSWORD: ${{ secrets.PORTAINER_ADMIN_PASSWORD }}
+          DESKTOP_PASSWORD: ${{ secrets.DESKTOP_PASSWORD }}
+          RADIUS_SECRET: ${{ secrets.RADIUS_SECRET }}
+          RADIUS_USER_PASSWORD: ${{ secrets.RADIUS_USER_PASSWORD }}
+          UNIFI_MONGO_PASSWORD: ${{ secrets.UNIFI_MONGO_PASSWORD }}
+          UNIFI_MONGO_ROOT_PASSWORD: ${{ secrets.UNIFI_MONGO_ROOT_PASSWORD }}
+          MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+          # Optional smarthost for outgoing mail.
+          MAIL_RELAYHOST: ${{ secrets.MAIL_RELAYHOST }}
+          MAIL_RELAY_USER: ${{ secrets.MAIL_RELAY_USER }}
+          MAIL_RELAY_PASSWORD: ${{ secrets.MAIL_RELAY_PASSWORD }}
+        working-directory: ansible
+        run: ansible-playbook -i inventory/hosts.yml playbooks/site.yml
+      - name: Register Proxmox metric server (OpenTelemetry)
+        if: inputs.action == 'apply'
+        run: '"$RUNNER_TEMP/pvelabctl" metrics register'
+      - name: tofu destroy
+        if: inputs.action == 'destroy'
+        run: tofu -chdir=terraform destroy -auto-approve
+      - name: Remove secrets from the runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/pvelabctl" terraform/tfplan

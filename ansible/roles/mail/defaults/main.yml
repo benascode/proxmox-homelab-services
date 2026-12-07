@@ -1,0 +1,23 @@
+---
+# Postfix from Debian 13, not pinned (security updates via the base role);
+# Dovecot CE from repo.dovecot.org, pinned (Debian 13 ships an early 2.4).
+# One mail domain with one mailbox; clients use submission (587, STARTTLS)
+# and IMAPS (993) with the Vault certificate. No WAN port forward: the lab
+# certificate is not publicly trusted.
+mail_domain: home.arpa
+mail_user: homelab                 # mailbox <mail_user>@<mail_domain>
+mail_vmail_uid: 2000
+mail_vmail_dir: /var/vmail
+mail_cert_dir: /etc/ssl/mail
+# Networks that may relay without login: the mail server itself and the
+# LAN. The DMZ (WAN-facing guests) has to log in on submission (587).
+mail_mynetworks: [127.0.0.0/8, 10.10.10.0/24]
+# Optional smarthost for outgoing mail (CI secrets MAIL_RELAYHOST,
+# MAIL_RELAY_USER, MAIL_RELAY_PASSWORD), e.g. "[smtp.example.com]:587".
+mail_relayhost: "{{ lookup('env', 'MAIL_RELAYHOST') }}"
+mail_relay_user: "{{ lookup('env', 'MAIL_RELAY_USER') }}"
+mail_relay_password: "{{ lookup('env', 'MAIL_RELAY_PASSWORD') }}"
+mail_dovecot_version: "2:2.4.5-2+debian13"
+mail_dovecot_packages: [dovecot-core, dovecot-imapd, dovecot-lmtpd]
+mail_dovecot_repo_url: https://repo.dovecot.org/ce-2.4-latest/debian/trixie
+mail_dovecot_repo_key_url: https://repo.dovecot.org/DOVECOT-REPO-GPG-2.4

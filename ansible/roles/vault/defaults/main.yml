@@ -1,0 +1,19 @@
+---
+# Pinned package version (apt.releases.hashicorp.com).
+vault_version: "2.2.2-1"
+vault_repo_url: https://apt.releases.hashicorp.com
+vault_repo_key_url: https://apt.releases.hashicorp.com/gpg
+# Clients (LAN) use TLS on vault_port; Ansible administers Vault on the
+# host itself through a loopback listener without TLS.
+vault_port: 8200
+vault_cluster_port: 8201
+vault_data_dir: /opt/vault/data
+vault_tls_dir: /opt/vault/tls
+# Init output (unseal key, root token), root-only on the Vault container.
+# PKI: offline-style root (pki) signs an intermediate (pki_int), which
+# issues the server certificates of the lab.
+vault_pki_root_ttl: 87600h          # 10 years
+vault_pki_int_ttl: 43800h           # 5 years
+vault_pki_cert_ttl: 2160h           # 90 days (renewed by pki_cert)
+vault_pki_root_cn: Homelab Root CA
+vault_pki_int_cn: Homelab Intermediate CA

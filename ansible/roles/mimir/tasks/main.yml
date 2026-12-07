@@ -1,0 +1,47 @@
+---
+- name: Install Mimir {{ mimir_version }}
+  ansible.builtin.apt:
+    name: "mimir={{ mimir_version }}"
+    state: present
+    allow_change_held_packages: true
+  notify: Restart Mimir
+
+# Keeps the "upgrade dist" of the base role from moving past the pin.
+- name: Hold mimir at the pinned version
+  ansible.builtin.dpkg_selections:
+    name: mimir
+    selection: hold
+
+- name: Create the data directory
+  ansible.builtin.file:
+    path: "{{ mimir_data_dir }}"
+    state: directory
+    owner: mimir
+    group: mimir
+    mode: "0750"
+
+- name: Deploy the Mimir configuration
+  ansible.builtin.template:
+    src: config.yml.j2
+    dest: /etc/mimir/config.yml
+    owner: root
+    group: mimir
+    mode: "0640"
+  notify: Restart Mimir
+
+- name: Enable and start Mimir
+  ansible.builtin.systemd_service:
+    name: mimir
+    state: started
+    enabled: true
+
+- name: Flush handlers so that the readiness check sees the final config
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait until Mimir is ready
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ mimir_http_port }}/ready"
+  register: mimir_ready
+  until: mimir_ready.status == 200
+  retries: 30
+  delay: 5

@@ -1,0 +1,55 @@
+---
+# Values shared by all roles. Addresses come from the generated inventory
+# (OpenTofu), so changing an IP in config/infrastructure.yml is enough.
+
+# Grafana admin password (CI secret GRAFANA_ADMIN_PASSWORD).
+grafana_admin_password: "{{ lookup('env', 'GRAFANA_ADMIN_PASSWORD') }}"
+
+# Portainer admin password (CI secret PORTAINER_ADMIN_PASSWORD, >= 12 chars).
+portainer_admin_password: "{{ lookup('env', 'PORTAINER_ADMIN_PASSWORD') }}"
+
+# RDP password of user "desktop" on debian-vm (CI secret DESKTOP_PASSWORD,
+# >= 12 chars).
+desktop_password: "{{ lookup('env', 'DESKTOP_PASSWORD') }}"
+
+# RADIUS shared secret of the APs/switches and the password of the lab
+# user (CI secrets RADIUS_SECRET, RADIUS_USER_PASSWORD).
+radius_secret: "{{ lookup('env', 'RADIUS_SECRET') }}"
+radius_user_password: "{{ lookup('env', 'RADIUS_USER_PASSWORD') }}"
+
+# UniFi MongoDB passwords (CI secrets UNIFI_MONGO_PASSWORD,
+# UNIFI_MONGO_ROOT_PASSWORD; only read on the first start).
+unifi_mongo_password: "{{ lookup('env', 'UNIFI_MONGO_PASSWORD') }}"
+unifi_mongo_root_password: "{{ lookup('env', 'UNIFI_MONGO_ROOT_PASSWORD') }}"
+
+# Password of the mailbox homelab@<mail_domain> (CI secret MAIL_PASSWORD).
+mail_password: "{{ lookup('env', 'MAIL_PASSWORD') }}"
+
+# Observability ports, shared by listeners and clients
+mimir_http_port: 9009
+loki_http_port: 3100
+alloy_gateway_logs_port: 3100      # Loki push API for the agents
+alloy_gateway_metrics_port: 9090   # Prometheus remote write for the agents
+
+# Observability endpoints
+alloy_gateway_host: "{{ hostvars[groups['alloy_gateway'][0]]['ansible_host'] }}"
+mimir_host: "{{ hostvars[groups['mimir'][0]]['ansible_host'] }}"
+loki_host: "{{ hostvars[groups['loki'][0]]['ansible_host'] }}"
+
+# Kubernetes, shared by the kubernetes_* and headlamp roles
+kubernetes_version: "1.37.3"       # pins kubeadm/kubelet/kubectl and kubeadm init
+kubernetes_domain: home.arpa       # node names resolve as <host>.<domain>
+# Must not overlap the lab networks (10.10.10.0/24, 10.10.20.0/24).
+kubernetes_pod_cidr: 10.244.0.0/16
+kubernetes_service_cidr: 10.96.0.0/12
+
+# PKI (Vault): server certificates are issued for <host>.<pki_domain>.
+pki_domain: home.arpa
+vault_host: "{{ groups['vault'][0] }}"
+vault_local_port: 8210
+vault_local_url: "http://127.0.0.1:{{ vault_local_port }}"
+vault_init_file: /root/vault-init.json
+# Root CA in the trust store of the guests (pki_trust, pki_cert).
+pki_trust_file: /usr/local/share/ca-certificates/homelab-root-ca.crt
+# Root CA on the runner (written by the vault role, read by pki_trust).
+pki_root_ca_local: "{{ lookup('env', 'HOME') }}/.cache/pvelab/homelab-root-ca.pem"

@@ -1,0 +1,22 @@
+---
+# yamllint configuration (workflows, CI config, Ansible, declaration file).
+extends: default
+
+ignore: |
+  .tools/
+  .ansible/
+  terraform/.terraform/
+
+rules:
+  # Long Jinja expressions and URLs do not wrap sensibly.
+  line-length: disable
+  # GitHub's "on:" key is not a boolean.
+  truthy:
+    check-keys: false
+  # Allow the usual "uses: action@<sha> # vX.Y.Z" pin comment.
+  comments:
+    min-spaces-from-content: 1
+  # Stricter than the default: an unquoted mode like 0644 is an error.
+  octal-values:
+    forbid-implicit-octal: true
+    forbid-explicit-octal: true

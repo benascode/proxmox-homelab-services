@@ -1,0 +1,12 @@
+---
+# Kubernetes packages from pkgs.k8s.io (one repository per minor version),
+# pinned and held; containerd.io from the Docker repository.
+kubernetes_node_minor: "{{ kubernetes_version.split('.')[:2] | join('.') }}"
+kubernetes_node_repo_url: "https://pkgs.k8s.io/core:/stable:/v{{ kubernetes_node_minor }}/deb/"
+# Debian package revision of pkgs.k8s.io; the version is kubernetes_version.
+kubernetes_node_package_revision: "1.1"
+kubernetes_node_packages: >-
+  {{ ['kubeadm', 'kubelet', 'kubectl']
+     | map('regex_replace', '$', '=' ~ kubernetes_version ~ '-' ~ kubernetes_node_package_revision)
+     | list }}
+kubernetes_node_containerd_package: containerd.io=2.4.2-4~debian.13~trixie

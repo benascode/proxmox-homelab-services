@@ -1,0 +1,143 @@
+---
+- name: Check the RADIUS secrets
+  ansible.builtin.assert:
+    that:
+      - radius_secret | length >= 16
+      - radius_secret is match('^[A-Za-z0-9._~+-]+$')
+      - radius_user_password | length >= 12
+      - radius_user_password is not search(freeradius_password_forbidden)
+    fail_msg: >-
+      RADIUS_SECRET needs 16+ characters of A-Z a-z 0-9 . _ ~ + -;
+      RADIUS_USER_PASSWORD 12+ characters without quotes, backslashes or newlines
+    quiet: true
+  no_log: true
+
+- name: Add the FreeRADIUS repository (deb822, key scoped to this repository)
+  ansible.builtin.deb822_repository:
+    name: freeradius
+    uris: "{{ freeradius_repo_url }}"
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: main
+    signed_by: "{{ freeradius_repo_key_url }}"
+  notify: Refresh apt cache
+
+- name: Refresh the apt cache now if the repository was added
+  ansible.builtin.meta: flush_handlers
+
+- name: Install FreeRADIUS {{ freeradius_version }}
+  ansible.builtin.apt:
+    name: "{{ freeradius_packages | map('regex_replace', '$', '=' ~ freeradius_version) }}"
+    state: present
+    allow_change_held_packages: true
+  notify: Restart FreeRADIUS
+
+# Keeps the "upgrade dist" of the base role from moving past the pin.
+- name: Hold FreeRADIUS at the pinned version
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop: "{{ freeradius_packages }}"
+
+- name: Issue the server certificate
+  ansible.builtin.include_role:
+    name: pki_cert
+  vars:
+    pki_cert_dir: "{{ freeradius_dir }}/certs/homelab"
+    pki_cert_group: freerad
+
+# Only the TLS file settings of the stock EAP module change. The patterns
+# are anchored on the indentation: default_eap_type also appears (deeper
+# indented) as the inner method of TTLS and PEAP, which must stay.
+- name: Point EAP at the lab certificate
+  ansible.builtin.replace:
+    path: "{{ freeradius_dir }}/mods-available/eap"
+    regexp: "{{ item.regexp }}"
+    replace: "{{ item.replace }}"
+  loop:
+    - {regexp: '^(\t\t)private_key_password = .*$', replace: '\1# private_key_password: key is not encrypted'}
+    - {regexp: '^(\t\t)private_key_file = .*$', replace: '\1private_key_file = {{ freeradius_dir }}/certs/homelab/key.pem'}
+    - {regexp: '^(\t\t)certificate_file = .*$', replace: '\1certificate_file = {{ freeradius_dir }}/certs/homelab/cert.pem'}
+    # Lab root CA only: EAP-TLS must not accept client certificates of
+    # public CAs (the lab issues no client certificates).
+    - {regexp: '^(\t\t)ca_file = .*$', replace: '\1ca_file = {{ pki_trust_file }}'}
+    - {regexp: '^(\t)default_eap_type = .*$', replace: '\1default_eap_type = peap'}
+  loop_control:
+    label: "{{ item.replace | trim }}"
+  notify: Restart FreeRADIUS
+
+- name: Deploy clients and users
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: freerad
+    group: freerad
+    mode: "0640"
+    validate: "{{ omit }}"
+  loop:
+    - {src: clients.conf.j2, dest: "{{ freeradius_dir }}/clients.conf"}
+    - {src: users.j2, dest: "{{ freeradius_dir }}/mods-config/files/authorize"}
+  loop_control:
+    label: "{{ item.dest }}"
+  no_log: true
+  notify: Restart FreeRADIUS
+
+- name: Check the configuration
+  ansible.builtin.command: freeradius -XC
+  changed_when: false
+
+# Queued only now: the stock EAP config points to files the package
+# lacks. The handler restarts once, whatever triggered it.
+- name: Queue a restart for a new certificate
+  ansible.builtin.debug:
+    msg: new server certificate
+  changed_when: true
+  when: pki_cert_issued is defined and pki_cert_issued is changed
+  notify: Restart FreeRADIUS
+
+- name: Enable and start FreeRADIUS
+  ansible.builtin.systemd_service:
+    name: freeradius
+    state: started
+    enabled: true
+
+- name: Flush handlers so that the test sees the final config
+  ansible.builtin.meta: flush_handlers
+
+# PAP against the local server proves users, secret and the running
+# daemon. Password (stdin) and secret (file) stay off the command line.
+- name: Test an authentication
+  block:
+    - name: Create a file for the shared secret
+      ansible.builtin.tempfile:
+        state: file
+      register: freeradius_secret_file
+      changed_when: false  # test helper only
+
+    - name: Write the shared secret
+      ansible.builtin.copy:
+        content: "{{ radius_secret }}\n"
+        dest: "{{ freeradius_secret_file.path }}"
+        mode: "0600"
+      no_log: true
+      changed_when: false  # test helper only
+
+    - name: Send an Access-Request
+      ansible.builtin.command:
+        cmd: radclient -S {{ freeradius_secret_file.path }} 127.0.0.1 auth
+        stdin: |
+          User-Name = "{{ freeradius_user }}"
+          User-Password = "{{ radius_user_password }}"
+      register: freeradius_test
+      changed_when: false
+      failed_when: "'Access-Accept' not in freeradius_test.stdout"
+      retries: 5
+      delay: 3
+      until: "'Access-Accept' in freeradius_test.stdout"
+      no_log: true
+  always:
+    - name: Remove the secret file
+      ansible.builtin.file:
+        path: "{{ freeradius_secret_file.path }}"
+        state: absent
+      when: freeradius_secret_file.path is defined
+      changed_when: false  # test helper only

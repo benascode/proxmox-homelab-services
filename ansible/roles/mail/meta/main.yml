@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: Ben Schwarz
+  description: "Postfix and Dovecot with one virtual mailbox and lab TLS"
+  license: MIT
+  min_ansible_version: "2.18"
+  platforms:
+    - name: Debian
+      versions: [trixie]
+dependencies: []

@@ -1,0 +1,243 @@
+---
+################################################################################
+# Infrastructure Declaration File
+# Project:     proxmox-homelab-services - Infrastructure as Code (IaC)
+# Description: Single source of truth for the lab. Read by pvelabctl (host
+#              preparation) and OpenTofu (LXC containers and VMs).
+#              pvelabctl keeps the LXC template file and the VM template ID
+#              in sync with the host ("pvelabctl infra sync"). The node name
+#              is not declared: the only node of the host is used, or the
+#              one given per run (Deploy input pve_node, pvelabctl --node).
+################################################################################
+
+# --- Proxmox host ---
+proxmox:
+  host: ""                          # set PVE_HOST (secret) or --host; not stored in the repository
+  lxc_storage: "local-lvm"         # Storage for LXC root filesystems
+  vm_storage: "local-lvm"          # Destination for VM disks
+  file_storage: "local"            # ISO images, LXC templates, imports
+
+# --- Host network (created by "pvelabctl pve bridges") ---
+network:
+  bridges:
+    - name: "vmbr1"
+      address: "10.10.10.10/24"    # Host address in the LAN (metrics to the gateway)
+      comment: "LAN"
+    - name: "vmbr2"
+      comment: "DMZ"
+
+# --- Templates (created by "pvelabctl pve vm-template" / "pve lxc-template") ---
+templates:
+  vm_name: "debian13-template"
+  vm_image_url: "https://cdimage.debian.org/cdimage/cloud/trixie/latest/debian-13-generic-amd64.qcow2"
+  lxc_prefix: "debian-13-standard"
+
+# --- OPNsense firewall (created by "pvelabctl pve opnsense") ---
+opnsense:
+  vmid: 999
+  name: "opnsense-firewall"
+  config: "opnsense-config.xml"    # Relative to this file
+  memory: 4096
+  cores: 2
+  disk_size: 32
+
+# --- Self-hosted CI runner (created by "pvelabctl pve runner") ---
+runner:
+  vmid: 10011
+  hostname: "runner-ansible-lxc"
+  memory: 1024
+  cores: 1
+  disk_size: 8
+  dns: ["1.1.1.1", "8.8.8.8"]
+  interfaces:
+    - bridge: "vmbr1"
+      ip_address: "10.10.10.11/24"
+      gw: "10.10.10.1"
+    - bridge: "vmbr2"
+      ip_address: "10.10.20.11/24"
+
+# --- Container Resources (LXC, OpenTofu) ---
+# "groups" become Ansible inventory groups; ansible/playbooks/site.yml maps
+# groups to roles. Every guest except the gateway also gets the Alloy agent.
+containers:
+  # Observability: OTLP / log gateway (Proxmox and all agents send here)
+  alloy_gateway_01:
+    vmid: 10150
+    hostname: "alloy-gw-lxc"
+    groups: ["alloy_gateway"]           # Ansible inventory groups
+    template: "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
+    cores: 1
+    memory: 1024
+    bridge: "vmbr1"
+    ip_address: "10.10.10.150/24"
+    gw: "10.10.10.1"
+
+  # Observability: metrics storage
+  mimir_01:
+    vmid: 10151
+    hostname: "mimir-lxc"
+    groups: ["mimir"]           # Ansible inventory groups
+    template: "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
+    cores: 2
+    memory: 2048
+    disk_size: 16
+    bridge: "vmbr1"
+    ip_address: "10.10.10.151/24"
+    gw: "10.10.10.1"
+
+  # Observability: log storage
+  loki_01:
+    vmid: 10152
+    hostname: "loki-lxc"
+    groups: ["loki"]           # Ansible inventory groups
+    template: "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
+    cores: 1
+    memory: 1024
+    disk_size: 16
+    bridge: "vmbr1"
+    ip_address: "10.10.10.152/24"
+    gw: "10.10.10.1"
+
+  # PKI: Vault with root and intermediate CA (https://10.10.10.160:8200)
+  vault_01:
+    vmid: 10160
+    hostname: "vault-lxc"
+    groups: ["vault"]           # Ansible inventory groups
+    template: "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
+    cores: 1
+    memory: 512
+    bridge: "vmbr1"
+    ip_address: "10.10.10.160/24"
+    gw: "10.10.10.1"
+
+  # RADIUS: WPA-Enterprise (PEAP/TTLS) for the access points
+  radius_01:
+    vmid: 10161
+    hostname: "radius-lxc"
+    groups: ["radius"]           # Ansible inventory groups
+    template: "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
+    cores: 1
+    memory: 512
+    bridge: "vmbr1"
+    ip_address: "10.10.10.161/24"
+    gw: "10.10.10.1"
+
+  # UniFi Network Application + MongoDB (Docker), https://10.10.10.162:8443
+  unifi_01:
+    vmid: 10162
+    hostname: "unifi-lxc"
+    groups: ["unifi"]           # Ansible inventory groups
+    template: "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
+    cores: 2
+    memory: 3072
+    disk_size: 24
+    bridge: "vmbr1"
+    ip_address: "10.10.10.162/24"
+    gw: "10.10.10.1"
+
+  # Mail (DMZ): Postfix (submission 587) and Dovecot (IMAPS 993)
+  mail_01:
+    vmid: 20160
+    hostname: "mail-lxc"
+    groups: ["mail"]           # Ansible inventory groups
+    template: "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
+    cores: 1
+    memory: 1024
+    disk_size: 16
+    bridge: "vmbr2"
+    ip_address: "10.10.20.160/24"
+    gw: "10.10.20.1"
+
+  # Web Services
+  webserver_01:
+    vmid: 20100
+    hostname: "nginx-lxc"
+    groups: ["webservers"]           # Ansible inventory groups
+    template: "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
+    cores: 1
+    memory: 512
+    bridge: "vmbr2"
+    ip_address: "10.10.20.100/24"
+    gw: "10.10.20.1"
+
+  # Visualization & Dashboards
+  grafana_01:
+    vmid: 20150
+    hostname: "grafana-lxc"
+    groups: ["grafana"]           # Ansible inventory groups
+    template: "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
+    cores: 1
+    memory: 1024
+    bridge: "vmbr2"
+    ip_address: "10.10.20.150/24"
+    gw: "10.10.20.1"
+
+  # Docker Swarm: manager (Portainer CE on https://10.10.10.118:9443)
+  swarm_manager_01:
+    vmid: 10118
+    hostname: "swarm-manager-01"
+    groups: ["swarm", "swarm_manager"]  # Ansible inventory groups
+    template: "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
+    cores: 4
+    memory: 8192
+    disk_size: 32
+    bridge: "vmbr1"
+    ip_address: "10.10.10.118/24"
+    gw: "10.10.10.1"
+    dns: ["1.1.1.1"]
+
+  # Docker Swarm: worker
+  swarm_worker_01:
+    vmid: 10119
+    hostname: "swarm-worker-01"
+    groups: ["swarm", "swarm_worker"]   # Ansible inventory groups
+    template: "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
+    cores: 2
+    memory: 4096
+    disk_size: 32
+    bridge: "vmbr1"
+    ip_address: "10.10.10.119/24"
+    gw: "10.10.10.1"
+    dns: ["1.1.1.1"]
+
+# --- Virtual Machine Resources (KVM, OpenTofu) ---
+virtual_machines:
+  # Management/Client Node
+  client_01:
+    vmid: 10100
+    hostname: "debian-vm"
+    groups: ["clients"]           # Ansible inventory groups
+    target_template: 100        # Existing PVE Template ID (Debian Cloud-Init)
+    cores: 2                    # XFCE desktop via RDP (WAN 3389)
+    memory: 4096
+    disk_size: 32
+    bridge: "vmbr1"
+    ip_address: "10.10.10.100/24"
+    gw: "10.10.10.1"
+
+  # Kubernetes (kubeadm, containerd, Cilium): control plane + Headlamp UI
+  # (http://10.10.10.120:30080)
+  k8s_master_01:
+    vmid: 10120
+    hostname: "k8s-master-01"
+    groups: ["k8s", "k8s_control_plane"]  # Ansible inventory groups
+    target_template: 100
+    cores: 4
+    memory: 8192
+    disk_size: 32
+    bridge: "vmbr1"
+    ip_address: "10.10.10.120/24"
+    gw: "10.10.10.1"
+
+  # Kubernetes worker
+  k8s_worker_01:
+    vmid: 10121
+    hostname: "k8s-worker-01"
+    groups: ["k8s", "k8s_worker"]         # Ansible inventory groups
+    target_template: 100
+    cores: 2
+    memory: 4096
+    disk_size: 32
+    bridge: "vmbr1"
+    ip_address: "10.10.10.121/24"
+    gw: "10.10.10.1"

@@ -1,0 +1,89 @@
+---
+# Runs on the first swarm manager only.
+- name: Create the stack directory
+  ansible.builtin.file:
+    path: "{{ portainer_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Copy the Portainer agent stack
+  ansible.builtin.copy:
+    src: "{{ portainer_stack_file }}"
+    dest: "{{ portainer_dir }}/portainer-agent-stack.yml"
+    owner: root
+    group: root
+    mode: "0640"
+
+# Portainer creates the admin from this secret on its first start, so the
+# UI never waits for a first visitor. Secrets are immutable: a changed
+# PORTAINER_ADMIN_PASSWORD does not change an existing admin.
+# The name is fixed in config/portainer-agent-stack.yml.
+- name: Check the Portainer admin password (12 characters to 72 bytes)
+  ansible.builtin.assert:
+    that:
+      - portainer_admin_password | length >= 12
+      - portainer_admin_password | length <= 72
+    fail_msg: PORTAINER_ADMIN_PASSWORD must have 12 to 72 characters
+    quiet: true
+  no_log: true
+
+- name: List the Docker secrets
+  ansible.builtin.command: docker secret ls --format '{{ "{{" }} .Name {{ "}}" }}'
+  register: portainer_secrets
+  changed_when: false
+
+- name: Create the Portainer admin password secret
+  ansible.builtin.command:
+    cmd: docker secret create portainer_admin_password -
+    stdin: "{{ portainer_admin_password }}"
+    stdin_add_newline: false
+  no_log: true
+  when: "'portainer_admin_password' not in portainer_secrets.stdout_lines"
+  changed_when: true
+
+# Always reconciled (idempotent): repairs services removed by hand.
+- name: Deploy the Portainer stack
+  ansible.builtin.command: >-
+    docker stack deploy --detach=true
+    -c {{ portainer_dir }}/portainer-agent-stack.yml {{ portainer_stack_name }}
+  register: portainer_deploy
+  changed_when: "'Creating' in portainer_deploy.stdout"
+
+- name: Wait until the server and one agent per node run
+  ansible.builtin.command: >-
+    docker stack services {{ portainer_stack_name }}
+    --format '{{ "{{" }} .Name {{ "}}" }} {{ "{{" }} .Replicas {{ "}}" }}'
+  register: portainer_services
+  changed_when: false
+  vars:
+    portainer_nodes: "{{ groups['swarm'] | length }}"
+  until:
+    - (portainer_stack_name ~ '_portainer 1/1') in portainer_services.stdout_lines
+    - (portainer_stack_name ~ '_agent ' ~ portainer_nodes ~ '/' ~ portainer_nodes) in portainer_services.stdout_lines
+  retries: 60
+  delay: 5
+
+# Checked from the runner: proves that LAN clients reach the UI.
+- name: Wait for the Portainer web interface
+  ansible.builtin.uri:
+    url: "https://{{ ansible_host }}:{{ portainer_https_port }}/api/system/status"
+    validate_certs: false
+  delegate_to: localhost
+  register: portainer_status
+  until: portainer_status.status == 200
+  retries: 30
+  delay: 5
+
+# 204 = an admin exists (created from the secret on first start).
+- name: Check that the Portainer admin exists
+  ansible.builtin.uri:
+    url: "https://{{ ansible_host }}:{{ portainer_https_port }}/api/users/admin/check"
+    validate_certs: false
+    status_code: [204]
+  delegate_to: localhost
+  register: portainer_admin
+  until: portainer_admin.status == 204
+  retries: 12
+  delay: 5

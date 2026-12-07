@@ -1,0 +1,118 @@
+// {{ ansible_managed }}
+//
+// Alloy gateway: the only place that knows the storage backends.
+//   Proxmox (OTLP/HTTP)         -> batch -> Mimir (OTLP endpoint)
+//   Agents (Prometheus RW)      ----------> Mimir (remote write)
+//   Agents (Loki push)          ----------> Loki
+//   Own journal and host metrics are shipped the same way.
+
+// ---- Metrics: OTLP (Proxmox OpenTelemetry metric server) ----------------
+otelcol.receiver.otlp "default" {
+  http {
+    endpoint = "0.0.0.0:{{ alloy_gateway_otlp_http_port }}"
+  }
+  grpc {
+    endpoint = "0.0.0.0:{{ alloy_gateway_otlp_grpc_port }}"
+  }
+  output {
+    metrics = [otelcol.processor.memory_limiter.default.input]
+    logs    = [otelcol.processor.memory_limiter.default.input]
+  }
+}
+
+otelcol.processor.memory_limiter "default" {
+  check_interval   = "1s"
+  limit_percentage       = 75
+  spike_limit_percentage = 20
+  output {
+    metrics = [otelcol.processor.batch.default.input]
+    logs    = [otelcol.processor.batch.default.input]
+  }
+}
+
+otelcol.processor.batch "default" {
+  output {
+    metrics = [otelcol.exporter.otlphttp.mimir.input]
+    logs    = [otelcol.exporter.otlphttp.loki.input]
+  }
+}
+
+otelcol.exporter.otlphttp "mimir" {
+  client {
+    endpoint = "{{ alloy_gateway_mimir_url }}/otlp"
+  }
+}
+
+otelcol.exporter.otlphttp "loki" {
+  client {
+    endpoint = "{{ alloy_gateway_loki_url }}/otlp"
+  }
+}
+
+// ---- Metrics: Prometheus remote write from the agents -------------------
+prometheus.receive_http "agents" {
+  http {
+    listen_address = "0.0.0.0"
+    listen_port    = {{ alloy_gateway_metrics_port }}
+  }
+  forward_to = [prometheus.remote_write.mimir.receiver]
+}
+
+prometheus.remote_write "mimir" {
+  endpoint {
+    url = "{{ alloy_gateway_mimir_url }}/api/v1/push"
+  }
+}
+
+// ---- Logs: Loki push API from the agents --------------------------------
+loki.source.api "agents" {
+  http {
+    listen_address = "0.0.0.0"
+    listen_port    = {{ alloy_gateway_logs_port }}
+  }
+  // Keep the agents' timestamps (replayed or delayed batches).
+  use_incoming_timestamp = true
+  forward_to             = [loki.write.loki.receiver]
+}
+
+loki.write "loki" {
+  endpoint {
+    url = "{{ alloy_gateway_loki_url }}/loki/api/v1/push"
+  }
+}
+
+// ---- The gateway's own logs and host metrics ----------------------------
+loki.relabel "journal" {
+  forward_to = []
+  rule {
+    source_labels = ["__journal__systemd_unit"]
+    target_label  = "unit"
+  }
+}
+
+loki.source.journal "self" {
+  forward_to    = [loki.write.loki.receiver]
+  relabel_rules = loki.relabel.journal.rules
+  labels        = {
+    job      = "systemd-journal",
+    instance = "{{ inventory_hostname }}",
+  }
+}
+
+prometheus.exporter.unix "self" {
+  disable_collectors = {{ alloy_gateway_disabled_collectors | to_json }}
+}
+
+prometheus.scrape "self" {
+  targets         = prometheus.exporter.unix.self.targets
+  forward_to      = [prometheus.relabel.instance.receiver]
+  scrape_interval = "30s"
+}
+
+prometheus.relabel "instance" {
+  forward_to = [prometheus.remote_write.mimir.receiver]
+  rule {
+    target_label = "instance"
+    replacement  = "{{ inventory_hostname }}"
+  }
+}

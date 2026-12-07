@@ -1,0 +1,28 @@
+# {{ ansible_managed }}
+ui            = true
+disable_mlock = true   # recommended with integrated storage (raft)
+api_addr      = "https://{{ ansible_host }}:{{ vault_port }}"
+cluster_addr  = "https://127.0.0.1:{{ vault_cluster_port }}"
+
+storage "raft" {
+  path    = "{{ vault_data_dir }}"
+  node_id = "{{ inventory_hostname }}"
+}
+
+{% if vault_lan_listener %}
+# Clients in the LAN: TLS with a certificate of the own PKI. Only after
+# the initialisation, so nobody else can initialise Vault first.
+listener "tcp" {
+  address         = "0.0.0.0:{{ vault_port }}"
+  cluster_address = "127.0.0.1:{{ vault_cluster_port }}"
+  tls_cert_file   = "{{ vault_tls_dir }}/tls.crt"
+  tls_key_file    = "{{ vault_tls_dir }}/tls.key"
+  tls_min_version = "tls13"
+}
+{% endif %}
+
+# Administration by Ansible on this host only (loopback, no TLS).
+listener "tcp" {
+  address     = "127.0.0.1:{{ vault_local_port }}"
+  tls_disable = true
+}

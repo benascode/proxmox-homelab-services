@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  author: Ben Schwarz
+  description: "Grafana with provisioned Mimir/Loki datasources and dashboards"
+  license: MIT
+  min_ansible_version: "2.18"
+  platforms:
+    - name: Debian
+      versions: [trixie]
+dependencies:
+  - role: grafana_repo

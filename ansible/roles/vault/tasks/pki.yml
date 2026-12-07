@@ -1,0 +1,143 @@
+---
+# Idempotent: every step checks the current state first. vault_token is
+# the root token (single admin in the lab).
+- name: List the secrets engines
+  ansible.builtin.uri:
+    url: "{{ vault_local_url }}/v1/sys/mounts"
+    headers: {X-Vault-Token: "{{ vault_token }}"}
+  register: vault_mounts
+  no_log: true
+
+- name: Enable the PKI engines
+  ansible.builtin.uri:
+    url: "{{ vault_local_url }}/v1/sys/mounts/{{ item.path }}"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_token }}"}
+    body_format: json
+    body: {type: pki, config: {max_lease_ttl: "{{ item.ttl }}"}}
+    status_code: 204
+  loop:
+    - {path: pki, ttl: "{{ vault_pki_root_ttl }}"}
+    - {path: pki_int, ttl: "{{ vault_pki_int_ttl }}"}
+  loop_control:
+    label: "{{ item.path }}"
+  when: (item.path ~ '/') not in vault_mounts.json.data
+  changed_when: true
+  no_log: true
+
+- name: Read the root CA
+  ansible.builtin.uri:
+    url: "{{ vault_local_url }}/v1/pki/issuers"
+    method: LIST
+    headers: {X-Vault-Token: "{{ vault_token }}"}
+    status_code: [200, 404]
+  register: vault_root_issuers
+  no_log: true
+
+- name: Generate the root CA (key stays in Vault)
+  ansible.builtin.uri:
+    url: "{{ vault_local_url }}/v1/pki/root/generate/internal"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_token }}"}
+    body_format: json
+    body:
+      common_name: "{{ vault_pki_root_cn }}"
+      issuer_name: root
+      ttl: "{{ vault_pki_root_ttl }}"
+      key_type: ec
+      key_bits: 384
+  when: vault_root_issuers.status == 404
+  changed_when: true
+  no_log: true
+
+- name: Read the intermediate CA
+  ansible.builtin.uri:
+    url: "{{ vault_local_url }}/v1/pki_int/issuers"
+    method: LIST
+    headers: {X-Vault-Token: "{{ vault_token }}"}
+    status_code: [200, 404]
+  register: vault_int_issuers
+  no_log: true
+
+- name: Create and sign the intermediate CA
+  when: vault_int_issuers.status == 404
+  no_log: true
+  block:
+    - name: Create the intermediate CSR
+      ansible.builtin.uri:
+        url: "{{ vault_local_url }}/v1/pki_int/intermediate/generate/internal"
+        method: POST
+        headers: {X-Vault-Token: "{{ vault_token }}"}
+        body_format: json
+        body: {common_name: "{{ vault_pki_int_cn }}", key_type: ec, key_bits: 256}
+      register: vault_int_csr
+      changed_when: true
+
+    - name: Sign the intermediate with the root CA
+      ansible.builtin.uri:
+        url: "{{ vault_local_url }}/v1/pki/root/sign-intermediate"
+        method: POST
+        headers: {X-Vault-Token: "{{ vault_token }}"}
+        body_format: json
+        body:
+          csr: "{{ vault_int_csr.json.data.csr }}"
+          format: pem_bundle
+          ttl: "{{ vault_pki_int_ttl }}"
+          permitted_dns_domains: ["{{ pki_domain }}"]
+      register: vault_int_cert
+      changed_when: true
+
+    - name: Import the signed intermediate
+      ansible.builtin.uri:
+        url: "{{ vault_local_url }}/v1/pki_int/intermediate/set-signed"
+        method: POST
+        headers: {X-Vault-Token: "{{ vault_token }}"}
+        body_format: json
+        body: {certificate: "{{ vault_int_cert.json.data.certificate }}"}
+      changed_when: true
+
+# Server certificates for <name>.{{ pki_domain }} and the lab addresses.
+# RSA for the widest client support (RADIUS/EAP supplicants, UniFi).
+- name: Create the role for server certificates
+  ansible.builtin.uri:
+    url: "{{ vault_local_url }}/v1/pki_int/roles/server"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_token }}"}
+    body_format: json
+    body:
+      allowed_domains: ["{{ pki_domain }}"]
+      allow_subdomains: true
+      allow_bare_domains: false
+      allow_ip_sans: true
+      server_flag: true
+      client_flag: false
+      key_type: rsa
+      key_bits: 2048
+      max_ttl: "{{ vault_pki_cert_ttl }}"
+    status_code: [200, 204]
+  changed_when: false
+  no_log: true
+
+- name: Read the root CA certificate
+  ansible.builtin.uri:
+    url: "{{ vault_local_url }}/v1/pki/ca/pem"
+    return_content: true
+  register: vault_root_pem
+
+# The runner keeps the root CA to verify the lab services (pki_trust and
+# the TLS checks of the roles).
+- name: Create the PKI directory on the runner
+  ansible.builtin.file:
+    path: "{{ pki_root_ca_local | dirname }}"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  become: false
+
+- name: Store the root CA on the runner
+  ansible.builtin.copy:
+    content: "{{ vault_root_pem.content | trim }}\n"
+    dest: "{{ pki_root_ca_local }}"
+    mode: "0644"
+  delegate_to: localhost
+  become: false

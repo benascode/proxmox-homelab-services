@@ -1,0 +1,6 @@
+---
+# Headlamp (Kubernetes UI) via its Helm chart, pinned; NodePort in the LAN.
+headlamp_version: "0.46.0"
+headlamp_repo: https://kubernetes-sigs.github.io/headlamp/
+headlamp_namespace: headlamp
+headlamp_node_port: 30080

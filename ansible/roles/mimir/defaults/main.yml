@@ -1,0 +1,7 @@
+---
+# Pinned package version (apt.grafana.com).
+mimir_version: "3.2.6"
+mimir_grpc_port: 9095
+mimir_data_dir: /var/lib/mimir
+# How long metrics are kept.
+mimir_retention: 30d

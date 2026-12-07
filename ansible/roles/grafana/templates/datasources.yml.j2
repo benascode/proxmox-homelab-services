@@ -1,0 +1,17 @@
+# {{ ansible_managed }}
+apiVersion: 1
+datasources:
+  - name: Mimir
+    uid: mimir # referenced by proxmox-dashboard.json
+    type: prometheus
+    access: proxy
+    url: {{ grafana_mimir_url }}
+    isDefault: true
+    jsonData:
+      prometheusType: Mimir
+      timeInterval: 30s
+  - name: Loki
+    uid: Loki # referenced by loki-dashboard.json
+    type: loki
+    access: proxy
+    url: {{ grafana_loki_url }}

@@ -1,0 +1,14 @@
+---
+# Issues a server certificate from Vault (role "server" of pki_int) for
+# <inventory_hostname>.<pki_domain> plus the host address, and renews it
+# when it expires within pki_cert_renew_before seconds.
+pki_cert_common_name: "{{ inventory_hostname }}.{{ pki_domain }}"
+pki_cert_alt_names: []
+pki_cert_ip_sans: ["{{ ansible_host }}"]
+pki_cert_dir: /etc/ssl/homelab
+pki_cert_file: cert.pem          # leaf + intermediate (full chain)
+pki_cert_key_file: key.pem
+pki_cert_owner: root
+pki_cert_group: root
+pki_cert_ttl: 2160h              # 90 days
+pki_cert_renew_before: 2592000   # 30 days

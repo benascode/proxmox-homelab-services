@@ -1,0 +1,73 @@
+---
+- name: Check the MongoDB passwords
+  ansible.builtin.assert:
+    that:
+      - unifi_mongo_password | length >= 16
+      - unifi_mongo_password is match('^[A-Za-z0-9._~-]+$')
+      - unifi_mongo_root_password | length >= 16
+      - unifi_mongo_root_password is match('^[A-Za-z0-9._~-]+$')
+    fail_msg: >-
+      UNIFI_MONGO_PASSWORD and UNIFI_MONGO_ROOT_PASSWORD need 16+ characters
+      of A-Z a-z 0-9 . _ ~ - (they end up in a connection URI)
+    quiet: true
+  no_log: true
+
+- name: Check that the CPU supports AVX (MongoDB 5+)
+  ansible.builtin.command: grep -qw avx /proc/cpuinfo
+  changed_when: false
+
+- name: Create the stack directories
+  ansible.builtin.file:
+    path: "{{ unifi_dir }}/{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "0750"
+  loop:
+    - {path: "", owner: root}
+    - {path: config, owner: "1000"}
+    - {path: mongo, owner: "999"}    # mongodb user of the image
+  loop_control:
+    label: "{{ unifi_dir }}/{{ item.path }}"
+
+# Changing a password later needs a manual change in MongoDB as well: the
+# init script only runs on an empty database.
+- name: Deploy the passwords
+  ansible.builtin.copy:
+    content: |
+      MONGO_ROOT_PASSWORD={{ unifi_mongo_root_password }}
+      MONGO_PASSWORD={{ unifi_mongo_password }}
+    dest: "{{ unifi_dir }}/.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Deploy the compose file and the MongoDB init script
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ unifi_dir }}/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {src: compose.yml.j2, dest: compose.yml, mode: "0644"}
+    - {src: init-mongo.sh.j2, dest: init-mongo.sh, mode: "0755"}
+
+# Always reconciled (idempotent): recreates changed or removed containers.
+- name: Start the stack
+  ansible.builtin.command: docker compose --project-directory {{ unifi_dir }} up -d --wait --wait-timeout 300
+  register: unifi_up
+  changed_when: "'Started' in unifi_up.stderr or 'Recreated' in unifi_up.stderr or 'Created' in unifi_up.stderr"
+
+# Checked from the runner: proves that LAN clients reach the UI.
+- name: Wait for the UniFi web interface
+  ansible.builtin.uri:
+    url: "https://{{ ansible_host }}:{{ unifi_https_port }}/status"
+    validate_certs: false   # UniFi keeps its own self-signed certificate
+  delegate_to: localhost
+  become: false
+  register: unifi_status
+  until: unifi_status.status == 200
+  retries: 60
+  delay: 10

@@ -1,0 +1,70 @@
+// {{ ansible_managed }}
+//
+// Alloy agent: journal, log files and host metrics of this guest, sent to
+// the Alloy gateway (which forwards to Loki and Mimir).
+
+// ---- Logs ---------------------------------------------------------------
+loki.relabel "journal" {
+  forward_to = []
+  rule {
+    source_labels = ["__journal__systemd_unit"]
+    target_label  = "unit"
+  }
+}
+
+loki.source.journal "journal" {
+  forward_to    = [loki.write.gateway.receiver]
+  relabel_rules = loki.relabel.journal.rules
+  labels        = {
+    job      = "systemd-journal",
+    instance = "{{ inventory_hostname }}",
+  }
+}
+
+local.file_match "logfiles" {
+  path_targets = [
+{% for path in alloy_agent_log_paths %}
+    {
+      __path__ = "{{ path }}",
+      job      = "var-logs",
+      instance = "{{ inventory_hostname }}",
+    },
+{% endfor %}
+  ]
+}
+
+loki.source.file "logfiles" {
+  targets    = local.file_match.logfiles.targets
+  forward_to = [loki.write.gateway.receiver]
+}
+
+loki.write "gateway" {
+  endpoint {
+    url = "{{ alloy_agent_logs_url }}"
+  }
+}
+
+// ---- Host metrics -------------------------------------------------------
+prometheus.exporter.unix "host" {
+  disable_collectors = {{ alloy_agent_disabled_collectors | to_json }}
+}
+
+prometheus.scrape "host" {
+  targets         = prometheus.exporter.unix.host.targets
+  forward_to      = [prometheus.relabel.instance.receiver]
+  scrape_interval = "{{ alloy_agent_scrape_interval }}"
+}
+
+prometheus.relabel "instance" {
+  forward_to = [prometheus.remote_write.gateway.receiver]
+  rule {
+    target_label = "instance"
+    replacement  = "{{ inventory_hostname }}"
+  }
+}
+
+prometheus.remote_write "gateway" {
+  endpoint {
+    url = "{{ alloy_agent_metrics_url }}"
+  }
+}

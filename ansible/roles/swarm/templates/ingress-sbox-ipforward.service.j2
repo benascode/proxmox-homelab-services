@@ -1,0 +1,15 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Set net.ipv4.ip_forward for ingress_sbox namespace
+After=docker.service
+Wants=docker.service
+# Runs again whenever Docker restarts (Docker recreates the namespace).
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/ipforward.sh
+
+[Install]
+WantedBy=multi-user.target docker.service

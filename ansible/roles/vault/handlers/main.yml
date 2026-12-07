@@ -1,0 +1,21 @@
+---
+- name: Refresh apt cache
+  ansible.builtin.apt:
+    update_cache: true
+
+- name: Restart Vault
+  ansible.builtin.systemd_service:
+    name: vault
+    state: restarted
+  notify: Unseal Vault
+
+- name: Unseal Vault
+  ansible.builtin.systemd_service:
+    name: vault-unseal
+    state: restarted
+
+# Vault re-reads its listener certificate on SIGHUP.
+- name: Reload Vault
+  ansible.builtin.systemd_service:
+    name: vault
+    state: reloaded

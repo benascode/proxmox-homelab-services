@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: Ben Schwarz
+  description: "FreeRADIUS with EAP (PEAP/TTLS) and a certificate of the lab PKI"
+  license: MIT
+  min_ansible_version: "2.18"
+  platforms:
+    - name: Debian
+      versions: [trixie]
+dependencies: []

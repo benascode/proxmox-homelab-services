@@ -1,0 +1,9 @@
+#!/bin/sh
+# {{ ansible_managed }}
+# Issues a server certificate (role "server" of pki_int) and prints the
+# JSON response. The request body comes on stdin; the token is read here,
+# so it never leaves this container.
+set -eu
+token=$(jq -r .root_token {{ vault_init_file }})
+curl -fsS -X POST -H "X-Vault-Token: $token" --data @- \
+  http://127.0.0.1:{{ vault_local_port }}/v1/pki_int/issue/server

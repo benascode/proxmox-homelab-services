@@ -1,0 +1,162 @@
+---
+- name: Check the mailbox password
+  ansible.builtin.assert:
+    that:
+      - mail_password | length >= 12
+      - mail_password is not search('[\r\n]')
+    fail_msg: MAIL_PASSWORD must have 12 characters or more and a single line
+    quiet: true
+  no_log: true
+
+# Postfix asks debconf questions on install; preseed a quiet setup.
+- name: Preseed Postfix
+  ansible.builtin.debconf:
+    name: postfix
+    question: postfix/main_mailer_type
+    value: No configuration
+    vtype: select
+
+- name: Add the Dovecot repository (deb822, key scoped to this repository)
+  ansible.builtin.deb822_repository:
+    name: dovecot
+    uris: "{{ mail_dovecot_repo_url }}"
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: main
+    signed_by: "{{ mail_dovecot_repo_key_url }}"
+  notify: Refresh apt cache
+
+- name: Refresh the apt cache now if the repository was added
+  ansible.builtin.meta: flush_handlers
+
+- name: Install Postfix and Dovecot {{ mail_dovecot_version }}
+  ansible.builtin.apt:
+    name: "{{ ['postfix'] + mail_dovecot_packages | map('regex_replace', '$', '=' ~ mail_dovecot_version) }}"
+    state: present
+    allow_change_held_packages: true
+  notify: Restart Dovecot
+
+# Keeps the "upgrade dist" of the base role from moving past the pin.
+- name: Hold Dovecot at the pinned version
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop: "{{ mail_dovecot_packages }}"
+
+- name: Create the vmail user
+  ansible.builtin.user:
+    name: vmail
+    uid: "{{ mail_vmail_uid }}"
+    home: "{{ mail_vmail_dir }}"
+    create_home: true
+    shell: /usr/sbin/nologin
+    system: true
+
+- name: Issue the server certificate
+  ansible.builtin.include_role:
+    name: pki_cert
+  vars:
+    pki_cert_dir: "{{ mail_cert_dir }}"
+    pki_cert_alt_names: ["mail.{{ mail_domain }}"]
+    pki_cert_group: dovecot
+
+# Applied with the other changes when the handlers run below.
+- name: Queue a reload for a new certificate
+  ansible.builtin.debug:
+    msg: new server certificate
+  changed_when: true
+  when: pki_cert_issued is defined and pki_cert_issued is changed
+  notify: [Reload Postfix, Restart Dovecot]
+
+# Hashed on the runner: the plaintext never leaves it. Deterministic salt
+# per host, so the hash only changes with the password.
+- name: Hash the mailbox password
+  ansible.builtin.command:
+    cmd: openssl passwd -6 -salt {{ (inventory_hostname | hash('sha256'))[:16] }} -stdin
+    stdin: "{{ mail_password }}"
+  delegate_to: localhost
+  become: false
+  register: mail_password_hash
+  changed_when: false
+  no_log: true
+
+- name: Deploy the Dovecot users
+  ansible.builtin.copy:
+    content: "{{ mail_user }}@{{ mail_domain }}:{SHA512-CRYPT}{{ mail_password_hash.stdout }}\n"
+    dest: /etc/dovecot/users
+    owner: root
+    group: dovecot
+    mode: "0640"
+  no_log: true
+  notify: Restart Dovecot
+
+- name: Deploy the Dovecot configuration
+  ansible.builtin.template:
+    src: dovecot.conf.j2
+    dest: /etc/dovecot/dovecot.conf
+    owner: root
+    group: root
+    mode: "0644"
+    validate: doveconf -n -c %s
+  notify: Restart Dovecot
+
+- name: Deploy the Postfix maps
+  ansible.builtin.copy:
+    content: "{{ item.content }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop:
+    - dest: /etc/postfix/vmailbox
+      content: "{{ mail_user }}@{{ mail_domain }} {{ mail_domain }}/{{ mail_user }}/\n"
+    - dest: /etc/postfix/sasl_passwd
+      content: "{{ (mail_relayhost ~ ' ' ~ mail_relay_user ~ ':' ~ mail_relay_password ~ '\n') if mail_relay_user else '' }}"
+  loop_control:
+    label: "{{ item.dest }}"
+  no_log: true
+  notify: Rebuild the Postfix maps
+
+- name: Deploy the Postfix configuration
+  ansible.builtin.template:
+    src: main.cf.j2
+    dest: /etc/postfix/main.cf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload Postfix
+
+# Submission (587): login required, STARTTLS mandatory.
+- name: Enable the submission service
+  ansible.builtin.blockinfile:
+    path: /etc/postfix/master.cf
+    marker: "# {mark} ANSIBLE MANAGED: submission"
+    block: |
+      submission inet n       -       n       -       -       smtpd
+        -o syslog_name=postfix/submission
+        -o smtpd_tls_security_level=encrypt
+        -o smtpd_sasl_auth_enable=yes
+        -o smtpd_tls_auth_only=yes
+        -o smtpd_client_restrictions=permit_sasl_authenticated,reject
+        -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
+  notify: Reload Postfix
+
+- name: Flush handlers before the checks
+  ansible.builtin.meta: flush_handlers
+
+- name: Check the Postfix configuration
+  ansible.builtin.command: postfix check
+  changed_when: false
+
+- name: Enable and start Postfix and Dovecot
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop: [postfix, dovecot]
+
+- name: Check the mailbox login
+  ansible.builtin.command:
+    cmd: doveadm auth test {{ mail_user }}@{{ mail_domain }}
+    stdin: "{{ mail_password }}"
+  changed_when: false
+  no_log: true

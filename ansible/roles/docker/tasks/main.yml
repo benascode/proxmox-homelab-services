@@ -1,0 +1,21 @@
+---
+# The repository comes from the docker_repo role (meta dependency); not
+# the get.docker.com script: signed, pinned and repeatable.
+- name: Install Docker CE (pinned)
+  ansible.builtin.apt:
+    name: "{{ docker_packages }}"
+    state: present
+    allow_change_held_packages: true
+
+# Keeps the "upgrade dist" of the base role from moving past the pins.
+- name: Hold the Docker packages at the pinned versions
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop: "{{ docker_packages | map('regex_replace', '=.*$', '') | list }}"
+
+- name: Enable and start Docker
+  ansible.builtin.systemd_service:
+    name: docker
+    state: started
+    enabled: true

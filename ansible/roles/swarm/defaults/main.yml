@@ -1,0 +1,4 @@
+---
+# Address the manager advertises; workers join it on port 2377.
+swarm_advertise_addr: "{{ ansible_host }}"
+swarm_manager_port: 2377

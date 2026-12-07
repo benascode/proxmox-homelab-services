@@ -1,0 +1,3 @@
+---
+grafana_repo_url: https://apt.grafana.com
+grafana_repo_key_url: https://apt.grafana.com/gpg.key

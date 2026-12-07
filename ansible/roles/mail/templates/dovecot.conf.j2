@@ -1,0 +1,78 @@
+# {{ ansible_managed }}
+# Dovecot 2.4: complete configuration (conf.d is not included).
+dovecot_config_version = 2.4.0
+dovecot_storage_version = 2.4.0
+
+protocols = imap lmtp
+listen = *
+
+ssl = required
+ssl_server_cert_file = {{ mail_cert_dir }}/cert.pem
+ssl_server_key_file = {{ mail_cert_dir }}/key.pem
+ssl_min_protocol = TLSv1.2
+
+auth_mechanisms = plain login
+auth_allow_cleartext = no
+
+passdb passwd-file {
+  passwd_file_path = /etc/dovecot/users
+}
+userdb passwd-file {
+  passwd_file_path = /etc/dovecot/users
+  fields {
+    uid = vmail
+    gid = vmail
+    home = {{ mail_vmail_dir }}/%{user | domain}/%{user | username}
+  }
+}
+
+mail_driver = maildir
+mail_path = ~/Maildir
+
+namespace inbox {
+  inbox = yes
+  mailbox Drafts {
+    special_use = \Drafts
+    auto = subscribe
+  }
+  mailbox Sent {
+    special_use = \Sent
+    auto = subscribe
+  }
+  mailbox Trash {
+    special_use = \Trash
+    auto = subscribe
+  }
+  mailbox Junk {
+    special_use = \Junk
+    auto = subscribe
+  }
+}
+
+service imap-login {
+  inet_listener imap {
+    port = 0
+  }
+  inet_listener imaps {
+    port = 993
+    ssl = yes
+  }
+}
+
+service lmtp {
+  unix_listener /var/spool/postfix/private/dovecot-lmtp {
+    mode = 0600
+    user = postfix
+    group = postfix
+  }
+}
+
+service auth {
+  unix_listener /var/spool/postfix/private/auth {
+    mode = 0660
+    user = postfix
+    group = postfix
+  }
+}
+
+log_path = syslog

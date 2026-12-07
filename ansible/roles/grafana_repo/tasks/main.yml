@@ -1,0 +1,14 @@
+---
+# python3-debian (deb822_repository) comes from the base role.
+- name: Add the Grafana repository (deb822, key scoped to this repository)
+  ansible.builtin.deb822_repository:
+    name: grafana
+    uris: "{{ grafana_repo_url }}"
+    suites: stable
+    components: main
+    signed_by: "{{ grafana_repo_key_url }}"
+  notify: Refresh apt cache
+
+# The packages of this repository are installed right after this role.
+- name: Refresh the apt cache now if the repository was added
+  ansible.builtin.meta: flush_handlers

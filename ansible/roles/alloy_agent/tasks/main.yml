@@ -1,0 +1,37 @@
+---
+- name: Install Alloy {{ alloy_agent_version }}
+  ansible.builtin.apt:
+    name: "alloy={{ alloy_agent_version }}"
+    state: present
+    allow_change_held_packages: true
+  notify: Restart Alloy
+
+# Keeps the "upgrade dist" of the base role from moving past the pin.
+- name: Hold alloy at the pinned version
+  ansible.builtin.dpkg_selections:
+    name: alloy
+    selection: hold
+
+# Group changes only apply after a restart.
+- name: Grant Alloy read access to the journal and log files
+  ansible.builtin.user:
+    name: alloy
+    groups: [systemd-journal, adm]
+    append: true
+  notify: Restart Alloy
+
+- name: Deploy the agent configuration
+  ansible.builtin.template:
+    src: config.alloy.j2
+    dest: /etc/alloy/config.alloy
+    owner: root
+    group: alloy
+    mode: "0640"
+    validate: /usr/bin/alloy validate %s
+  notify: Reload Alloy
+
+- name: Enable and start Alloy
+  ansible.builtin.systemd_service:
+    name: alloy
+    state: started
+    enabled: true

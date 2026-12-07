@@ -1,0 +1,13 @@
+---
+# The root CA was stored on the runner by the vault role.
+- name: Install the lab root CA
+  ansible.builtin.copy:
+    src: "{{ pki_root_ca_local }}"
+    dest: "{{ pki_trust_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Update the system trust store
+
+- name: Use the new trust store in the following roles
+  ansible.builtin.meta: flush_handlers

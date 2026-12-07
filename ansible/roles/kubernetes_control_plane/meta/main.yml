@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: Ben Schwarz
+  description: "kubeadm control plane, kubeconfig, Helm and the Cilium CNI (pinned)"
+  license: MIT
+  min_ansible_version: "2.18"
+  platforms:
+    - name: Debian
+      versions: [trixie]
+dependencies: []

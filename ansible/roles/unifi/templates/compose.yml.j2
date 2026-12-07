@@ -1,0 +1,46 @@
+# {{ ansible_managed }}
+# Passwords come from .env (root only). MongoDB is reachable only on the
+# internal network of this stack.
+name: unifi
+
+services:
+  mongo:
+    image: {{ unifi_mongo_image }}
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+      MONGO_USER: unifi
+      MONGO_PASS: ${MONGO_PASSWORD}
+      MONGO_DBNAME: unifi
+      MONGO_AUTHSOURCE: admin
+    volumes:
+      - ./mongo:/data/db
+      - ./init-mongo.sh:/docker-entrypoint-initdb.d/init-mongo.sh:ro
+    networks: [backend]
+
+  unifi:
+    image: {{ unifi_image }}
+    restart: unless-stopped
+    depends_on: [mongo]
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: {{ unifi_timezone }}
+      MONGO_USER: unifi
+      MONGO_PASS: ${MONGO_PASSWORD}
+      MONGO_HOST: mongo
+      MONGO_PORT: "27017"
+      MONGO_DBNAME: unifi
+      MONGO_AUTHSOURCE: admin
+    volumes:
+      - ./config:/config
+    ports:
+      - "{{ unifi_https_port }}:8443"   # web interface
+      - "8080:8080"                     # device inform
+      - "3478:3478/udp"                 # STUN
+      - "10001:10001/udp"               # device discovery
+    networks: [backend]
+
+networks:
+  backend: {}

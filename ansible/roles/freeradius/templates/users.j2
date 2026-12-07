@@ -1,0 +1,3 @@
+# {{ ansible_managed }}
+# Lab users; Cleartext-Password is needed for MSCHAPv2 inside PEAP.
+"{{ freeradius_user }}"	Cleartext-Password := "{{ radius_user_password }}"

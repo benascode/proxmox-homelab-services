@@ -1,0 +1,22 @@
+---
+- name: Refresh apt cache
+  ansible.builtin.apt:
+    update_cache: true
+
+- name: Rebuild the Postfix maps
+  ansible.builtin.command: postmap {{ item }}
+  loop:
+    - /etc/postfix/vmailbox
+    - /etc/postfix/sasl_passwd
+  changed_when: true
+  notify: Reload Postfix
+
+- name: Reload Postfix
+  ansible.builtin.systemd_service:
+    name: postfix
+    state: reloaded
+
+- name: Restart Dovecot
+  ansible.builtin.systemd_service:
+    name: dovecot
+    state: restarted

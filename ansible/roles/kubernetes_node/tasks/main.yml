@@ -1,0 +1,134 @@
+---
+# Preparation of every node (control plane and workers).
+- name: Disable swap now
+  ansible.builtin.command: swapoff -a
+  when: ansible_facts['swaptotal_mb'] | int > 0
+  changed_when: true
+
+- name: Disable swap permanently
+  ansible.builtin.replace:
+    path: /etc/fstab
+    regexp: '^([^#\n]*\sswap\s.*)$'
+    replace: '# \1'
+
+- name: Load the kernel modules at boot
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/k8s.conf
+    content: |
+      overlay
+      br_netfilter
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Read the loaded kernel modules
+  ansible.builtin.command: lsmod
+  register: kubernetes_node_lsmod
+  changed_when: false
+
+- name: Load the kernel modules now
+  ansible.builtin.command: modprobe {{ item }}
+  loop: [overlay, br_netfilter]
+  when: kubernetes_node_lsmod.stdout is not search('^' ~ item ~ '\\s', multiline=True)
+  changed_when: true
+
+- name: Set the sysctl values for Kubernetes networking
+  ansible.builtin.template:
+    src: k8s.conf.j2
+    dest: /etc/sysctl.d/k8s.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Apply sysctl
+
+- name: Apply the sysctl values before kubeadm checks them
+  ansible.builtin.meta: flush_handlers
+
+# The control plane endpoint is a host name; cloud-init may rewrite
+# /etc/hosts from its template on boot, so both get the entries.
+- name: Find the cloud-init hosts template
+  ansible.builtin.stat:
+    path: /etc/cloud/templates/hosts.debian.tmpl
+  register: kubernetes_node_hosts_tmpl
+
+- name: Resolve the cluster nodes
+  ansible.builtin.blockinfile:
+    path: "{{ item }}"
+    marker: "# {mark} kubernetes nodes (ansible)"
+    block: |
+      {% for host in groups['k8s'] %}
+      {{ hostvars[host]['ansible_host'] }} {{ host }}.{{ kubernetes_domain }} {{ host }}
+      {% endfor %}
+  loop: "{{ ['/etc/hosts'] + (['/etc/cloud/templates/hosts.debian.tmpl'] if kubernetes_node_hosts_tmpl.stat.exists else []) }}"
+
+# --- containerd ---------------------------------------------------------------
+- name: Install containerd (pinned)
+  ansible.builtin.apt:
+    name: "{{ kubernetes_node_containerd_package }}"
+    state: present
+    allow_change_held_packages: true
+
+- name: Hold containerd at the pinned version
+  ansible.builtin.dpkg_selections:
+    name: containerd.io
+    selection: hold
+
+# containerd.io ships a config that disables the CRI plugin; Kubernetes
+# needs the full default config with the systemd cgroup driver.
+- name: Read the containerd config
+  ansible.builtin.slurp:
+    src: /etc/containerd/config.toml
+  register: kubernetes_node_containerd_config
+
+- name: Write the default containerd config
+  ansible.builtin.shell: set -o pipefail && containerd config default > /etc/containerd/config.toml
+  args:
+    executable: /bin/bash
+  when: "'SystemdCgroup' not in (kubernetes_node_containerd_config.content | b64decode)"
+  changed_when: true
+  notify: Restart containerd
+
+- name: Use the systemd cgroup driver
+  ansible.builtin.replace:
+    path: /etc/containerd/config.toml
+    regexp: 'SystemdCgroup = false'
+    replace: 'SystemdCgroup = true'
+  notify: Restart containerd
+
+- name: Enable and start containerd
+  ansible.builtin.systemd_service:
+    name: containerd
+    state: started
+    enabled: true
+
+- name: Apply the containerd config before kubeadm runs
+  ansible.builtin.meta: flush_handlers
+
+# --- kubeadm, kubelet, kubectl --------------------------------------------------
+- name: Add the Kubernetes repository (deb822, key scoped to this repository)
+  ansible.builtin.deb822_repository:
+    name: kubernetes
+    uris: "{{ kubernetes_node_repo_url }}"
+    suites: /
+    signed_by: "{{ kubernetes_node_repo_url }}Release.key"
+  notify: Refresh apt cache
+
+- name: Refresh the apt cache now if the repository was added
+  ansible.builtin.meta: flush_handlers
+
+- name: Install kubeadm, kubelet and kubectl (pinned)
+  ansible.builtin.apt:
+    name: "{{ kubernetes_node_packages }}"
+    state: present
+    allow_change_held_packages: true
+
+- name: Hold the Kubernetes packages at the pinned versions
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop: "{{ kubernetes_node_packages | map('regex_replace', '=.*$', '') | list }}"
+
+- name: Enable kubelet
+  ansible.builtin.systemd_service:
+    name: kubelet
+    enabled: true

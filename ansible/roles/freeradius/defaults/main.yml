@@ -1,0 +1,19 @@
+---
+# FreeRADIUS 3.2 from the vendor repository (InkBridge Networks, formerly
+# Network RADIUS), pinned. WPA2/3-Enterprise: PEAP/TTLS with the Vault
+# server certificate.
+freeradius_version: "3.2.11-1"
+freeradius_packages: [freeradius, freeradius-utils]
+freeradius_repo_url: https://packages.inkbridgenetworks.com/freeradius-3.2/debian/trixie
+freeradius_repo_key_url: https://packages.inkbridgenetworks.com/pgp/packages.networkradius.com.asc
+freeradius_dir: /etc/freeradius
+# Networks whose RADIUS clients (UniFi APs, switches) may ask; one shared
+# secret (CI secret RADIUS_SECRET).
+freeradius_clients:
+  - name: lan
+    network: 10.10.10.0/24
+# One user for the lab (password: CI secret RADIUS_USER_PASSWORD).
+freeradius_user: homelab
+# Characters the users file cannot take in the password (single quotes:
+# no YAML or Jinja escaping layer).
+freeradius_password_forbidden: '["\\\r\n]'

@@ -1,0 +1,117 @@
+---
+# Configures all guests. Groups come from "groups" in
+# config/infrastructure.yml (OpenTofu writes them into the inventory).
+# Order: PKI and its consumers, storage backends, gateway, agents, then
+# Grafana.
+
+- name: Base configuration of all guests
+  hosts: all
+  gather_facts: false
+  pre_tasks:
+    # Fresh VMs may still be booting or running cloud-init (SSH key, apt).
+    - name: Wait for SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 600
+    - name: Wait for cloud-init to finish
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+      failed_when: false
+    - name: Gather facts
+      ansible.builtin.setup:
+  roles:
+    - base
+
+# The PKI comes first: later roles request their certificates from it.
+- name: Vault (PKI)
+  hosts: vault
+  roles:
+    - vault
+
+- name: Trust the lab root CA on every guest
+  hosts: all
+  roles:
+    - pki_trust
+
+- name: FreeRADIUS (WPA-Enterprise for the access points)
+  hosts: radius
+  roles:
+    - freeradius
+
+- name: UniFi Network Application
+  hosts: unifi
+  roles:
+    - unifi
+
+- name: Mail (Postfix, Dovecot) in the DMZ
+  hosts: mail
+  roles:
+    - mail
+
+- name: Mimir (metrics storage)
+  hosts: mimir
+  roles:
+    - mimir
+
+- name: Loki (log storage)
+  hosts: loki
+  roles:
+    - loki
+
+- name: Alloy gateway (OTLP from Proxmox, logs and metrics from the agents)
+  hosts: alloy_gateway
+  roles:
+    - alloy_gateway
+
+- name: Web servers
+  hosts: webservers
+  roles:
+    - nginx
+
+# Tasks run in lockstep, so the first manager has initialised the swarm
+# before the others read its join token.
+- name: Docker Swarm (manager and workers)
+  hosts: swarm
+  roles:
+    - swarm
+
+- name: Portainer CE on the first swarm manager
+  hosts: swarm_manager[0]
+  roles:
+    - portainer
+
+# Kubernetes (kubeadm, containerd, Cilium): prepare all nodes, initialise
+# the control plane, join the workers, then install Headlamp.
+- name: Kubernetes node preparation
+  hosts: k8s
+  roles:
+    - kubernetes_node
+
+- name: Kubernetes control plane and Cilium
+  hosts: k8s_control_plane[0]
+  roles:
+    - kubernetes_control_plane
+
+- name: Kubernetes workers
+  hosts: k8s_worker
+  roles:
+    - kubernetes_worker
+
+- name: Headlamp (Kubernetes UI)
+  hosts: k8s_control_plane[0]
+  roles:
+    - headlamp
+
+- name: Desktop (XFCE, Firefox ESR, RDP) on the client VM
+  hosts: clients
+  roles:
+    - desktop
+
+- name: Alloy agent on every guest except the gateway
+  hosts: all:!alloy_gateway
+  roles:
+    - alloy_agent
+
+- name: Grafana (dashboards for Mimir and Loki)
+  hosts: grafana
+  roles:
+    - grafana

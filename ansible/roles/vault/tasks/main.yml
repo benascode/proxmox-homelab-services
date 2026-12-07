@@ -1,0 +1,188 @@
+---
+- name: Add the HashiCorp repository (deb822, key scoped to this repository)
+  ansible.builtin.deb822_repository:
+    name: hashicorp
+    uris: "{{ vault_repo_url }}"
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: main
+    signed_by: "{{ vault_repo_key_url }}"
+  notify: Refresh apt cache
+
+- name: Refresh the apt cache now if the repository was added
+  ansible.builtin.meta: flush_handlers
+
+# The package creates a self-signed listener certificate on install; it is
+# replaced by one of the own PKI below.
+- name: Install jq, curl and Vault {{ vault_version }}
+  ansible.builtin.apt:
+    name: ["vault={{ vault_version }}", jq, curl]
+    state: present
+    allow_change_held_packages: true
+  notify: Restart Vault
+
+# Keeps the "upgrade dist" of the base role from moving past the pin.
+- name: Hold vault at the pinned version
+  ansible.builtin.dpkg_selections:
+    name: vault
+    selection: hold
+
+- name: Check whether Vault was initialised by this role
+  ansible.builtin.stat:
+    path: "{{ vault_init_file }}"
+  register: vault_init_before
+
+- name: Deploy the Vault configuration
+  ansible.builtin.template:
+    src: vault.hcl.j2
+    dest: /etc/vault.d/vault.hcl
+    owner: vault
+    group: vault
+    mode: "0640"
+  vars:
+    vault_lan_listener: "{{ vault_init_before.stat.exists }}"
+  notify: Restart Vault
+
+- name: Deploy the unseal script
+  ansible.builtin.template:
+    src: vault-unseal.sh.j2
+    dest: /usr/local/sbin/vault-unseal
+    owner: root
+    group: root
+    mode: "0750"
+
+# Unseals after every (re)start of Vault, e.g. a container reboot.
+- name: Deploy the issue script for pki_cert
+  ansible.builtin.template:
+    src: pki-issue.sh.j2
+    dest: /usr/local/sbin/pki-issue
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Deploy the unseal service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/vault-unseal.service
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (role vault)
+      [Unit]
+      Description=Unseal Vault
+      After=vault.service
+      BindsTo=vault.service
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/local/sbin/vault-unseal
+
+      [Install]
+      WantedBy=vault.service
+
+- name: Enable Vault and the unseal service
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: [vault, vault-unseal]
+
+- name: Flush handlers so that the checks below see the final config
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for the local listener
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ vault_local_port }}"
+    timeout: 60
+
+- name: Read the initialisation status
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ vault_local_port }}/v1/sys/init"
+  register: vault_init_status
+
+# One key share: a single-node lab that unseals itself (see README).
+- name: Initialise Vault (once)
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      umask 077;
+      vault operator init -key-shares=1 -key-threshold=1 -format=json
+      > {{ vault_init_file }}.tmp && mv {{ vault_init_file }}.tmp {{ vault_init_file }}
+    executable: /bin/bash
+  environment:
+    VAULT_ADDR: "http://127.0.0.1:{{ vault_local_port }}"
+  when: not vault_init_status.json.initialized
+  changed_when: true
+  no_log: true
+
+- name: Check that the init output exists
+  ansible.builtin.stat:
+    path: "{{ vault_init_file }}"
+  register: vault_init_stat
+
+- name: Stop if Vault is initialised but its keys are missing
+  ansible.builtin.assert:
+    that: vault_init_stat.stat.exists and vault_init_stat.stat.size > 0
+    fail_msg: >-
+      Vault is initialised, but {{ vault_init_file }} is missing or empty
+      (interrupted init?). Restore it from a backup, or rebuild vault-lxc.
+    quiet: true
+
+- name: Open the LAN listener now that Vault is initialised
+  ansible.builtin.template:
+    src: vault.hcl.j2
+    dest: /etc/vault.d/vault.hcl
+    owner: vault
+    group: vault
+    mode: "0640"
+  vars:
+    vault_lan_listener: true
+  notify: Restart Vault
+
+- name: Apply the listener change
+  ansible.builtin.meta: flush_handlers
+
+- name: Unseal Vault
+  ansible.builtin.command: /usr/local/sbin/vault-unseal
+  changed_when: false
+
+- name: Read the root token
+  ansible.builtin.slurp:
+    src: "{{ vault_init_file }}"
+  register: vault_init_raw
+  no_log: true
+
+- name: Configure the PKI
+  ansible.builtin.include_tasks: pki.yml
+  vars:
+    vault_token: "{{ (vault_init_raw.content | b64decode | from_json).root_token }}"
+
+- name: Issue the listener certificate of Vault
+  ansible.builtin.include_role:
+    name: pki_cert
+  vars:
+    pki_cert_dir: "{{ vault_tls_dir }}"
+    pki_cert_file: tls.crt
+    pki_cert_key_file: tls.key
+    pki_cert_owner: vault
+    pki_cert_group: vault
+
+- name: Reload Vault for a new listener certificate
+  ansible.builtin.systemd_service:
+    name: vault
+    state: reloaded
+  when: pki_cert_issued is defined and pki_cert_issued is changed
+
+# Checked from the runner against the root CA: proves the LAN listener.
+- name: Wait for Vault over TLS
+  ansible.builtin.uri:
+    url: "https://{{ ansible_host }}:{{ vault_port }}/v1/sys/health"
+    ca_path: "{{ pki_root_ca_local }}"
+  delegate_to: localhost
+  become: false
+  register: vault_health
+  until: vault_health.status == 200
+  retries: 12
+  delay: 5

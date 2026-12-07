@@ -1,0 +1,87 @@
+---
+# Hosts in group swarm_manager initialise the swarm (the first one) or
+# join as manager; hosts in group swarm_worker join as workers.
+- name: Read the swarm state
+  ansible.builtin.command: docker info --format '{{ "{{" }} .Swarm.LocalNodeState {{ "}}" }}'
+  register: swarm_state
+  changed_when: false
+
+- name: Initialise the swarm on the first manager
+  ansible.builtin.command: >-
+    docker swarm init
+    --advertise-addr {{ swarm_advertise_addr }}:{{ swarm_manager_port }}
+    --listen-addr 0.0.0.0:{{ swarm_manager_port }}
+  no_log: true # prints a join token
+  when:
+    - swarm_state.stdout != 'active'
+    - inventory_hostname == groups['swarm_manager'][0]
+  changed_when: true
+
+- name: Read the join token from the first manager
+  ansible.builtin.command: >-
+    docker swarm join-token -q {{ 'manager' if inventory_hostname in groups['swarm_manager'] else 'worker' }}
+  delegate_to: "{{ groups['swarm_manager'][0] }}"
+  register: swarm_join_token
+  changed_when: false
+  no_log: true
+  when: swarm_state.stdout != 'active' and inventory_hostname != groups['swarm_manager'][0]
+
+- name: Join the swarm
+  ansible.builtin.command: >-
+    docker swarm join --token {{ swarm_join_token.stdout }}
+    {{ hostvars[groups['swarm_manager'][0]]['ansible_host'] }}:{{ swarm_manager_port }}
+  no_log: true
+  when: swarm_state.stdout != 'active' and inventory_hostname != groups['swarm_manager'][0]
+  changed_when: true
+
+# LXC ingress fix: IP forwarding in Docker's ingress namespace (exists once
+# the node is part of the swarm).
+- name: Wait for the ingress namespace
+  ansible.builtin.wait_for:
+    path: /run/docker/netns/ingress_sbox
+    timeout: 120
+
+- name: Install the ingress IP forwarding script
+  ansible.builtin.template:
+    src: ipforward.sh.j2
+    dest: /usr/local/bin/ipforward.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the ingress IP forwarding service
+  ansible.builtin.template:
+    src: ingress-sbox-ipforward.service.j2
+    dest: /etc/systemd/system/ingress-sbox-ipforward.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Enable and start the ingress IP forwarding service
+  ansible.builtin.systemd_service:
+    name: ingress-sbox-ipforward.service
+    state: started
+    enabled: true
+    daemon_reload: true
+
+# Docker may have recreated the namespace since the service ran.
+- name: Read IP forwarding in the ingress namespace
+  ansible.builtin.command: nsenter --net=/run/docker/netns/ingress_sbox sysctl -n net.ipv4.ip_forward
+  register: swarm_ingress_forward
+  changed_when: false
+
+- name: Re-apply IP forwarding in the ingress namespace
+  ansible.builtin.systemd_service:
+    name: ingress-sbox-ipforward.service
+    state: restarted
+  when: swarm_ingress_forward.stdout != '1'
+
+- name: Check that every inventory node is in the swarm and ready
+  ansible.builtin.command: docker node ls --format '{{ "{{" }} .Hostname {{ "}}" }} {{ "{{" }} .Status {{ "}}" }}'
+  register: swarm_nodes
+  changed_when: false
+  until: groups['swarm'] | map('regex_replace', '$', ' Ready') | difference(swarm_nodes.stdout_lines) | length == 0
+  retries: 12
+  delay: 5
+  run_once: true
+  delegate_to: "{{ groups['swarm_manager'][0] }}"
