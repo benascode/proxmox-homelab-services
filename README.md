@@ -413,16 +413,6 @@ production → Stop*. Certificate renewal: a pipeline schedule on `main`
 
 ## Operations
 
-**Moving an existing Azure state (one time)**: for a lab that was deployed
-with the former Azure Blob backend. Prerequisites: the runner is registered
-for this repository, `pvelabctl pve state-db` ran on it, and environment
-`production` has `STATE_PASSPHRASE` plus, temporarily, `ARM_ACCESS_KEY`
-and `AZURE_STATE_ACCOUNT`. Then *Actions → Migrate state → Run workflow*
-with `migrate`: it pulls the old state, refuses to overwrite a non-empty
-PostgreSQL state and pushes it there encrypted. Afterwards a `plan` must
-show only intended changes; then delete `.github/workflows/migrate-state.yml`
-and the two Azure secrets.
-
 - **Change the lab**: edit `config/infrastructure.yml`, open a PR, merge,
   run *Deploy → plan*, then *apply*.
 - **Grafana**: `http://203.0.113.10:3000` (port forward); datasources
@@ -526,8 +516,9 @@ and the two Azure secrets.
   `~/.ssh/known_hosts_pvelab`); OpenTofu removes the entry of a guest it
   creates or replaces, so a changed key of an existing guest fails the run.
 - The workflows of this repository use the self-hosted runner only for
-  Deploy and Migrate state on `main` (environment `production` only
-  allows `main`); CI for pull requests runs on GitHub-hosted runners.
+  Deploy and Renew certificates on `main` (Deploy: environment
+  `production` only allows `main`; Renew: job condition on `main`); CI for
+  pull requests runs on GitHub-hosted runners.
   The runner itself is registered for the whole repository, so a changed
   workflow in a pull request could target it: keep *Require approval for
   all external contributors* (Settings → Actions) and never approve
@@ -649,7 +640,7 @@ tofu -chdir=terraform init -backend=false && tofu -chdir=terraform validate
 | `config/` | `infrastructure.yml`, `opnsense-config.xml`, `portainer-agent-stack.yml` |
 | `terraform/` | `versions.tf`, `providers.tf`, `variables.tf`, `locals.tf`, `containers.tf`, `vms.tf`, `inventory.tf`, `outputs.tf`, `tests/` (mocked providers) |
 | `ansible/` | `playbooks/site.yml`, `playbooks/renew-certs.yml`, `inventory/`, roles (`vault`, `pki_cert`, `pki_trust`, `freeradius`, `unifi`, `mail`, `mimir`, `loki`, `alloy_gateway`, `alloy_agent`, `grafana`, ...) |
-| `.github/workflows/` | `ci.yml`, `deploy.yml`, `renew-certs.yml`, `release.yml`, `migrate-state.yml` (one-time) |
+| `.github/workflows/` | `ci.yml`, `deploy.yml`, `renew-certs.yml`, `release.yml` |
 | `ci/gitlab-ci.yml` | GitLab CI fallback |
 | `lint/yamllint.yml` | yamllint configuration (also used by ansible-lint) |
 
