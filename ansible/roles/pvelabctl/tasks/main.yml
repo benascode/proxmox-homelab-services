@@ -1,0 +1,16 @@
+---
+- name: Check that the pvelabctl build is given
+  ansible.builtin.assert:
+    that: pvelabctl_binary | length > 0
+    fail_msg: >-
+      Set PVELABCTL to a pvelabctl built for linux/amd64
+      (CGO_ENABLED=0 go -C go build -o "$PVELABCTL" ./cmd/pvelabctl).
+    quiet: true
+
+- name: Install pvelabctl
+  ansible.builtin.copy:
+    src: "{{ pvelabctl_binary }}"
+    dest: "{{ pvelabctl_path }}"
+    owner: root
+    group: root
+    mode: "0755"

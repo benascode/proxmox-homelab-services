@@ -3,13 +3,17 @@
 Description=Set net.ipv4.ip_forward for ingress_sbox namespace
 After=docker.service
 Wants=docker.service
+# Docker's ingress routing mesh needs IP forwarding inside its namespace;
+# in an LXC the namespace does not inherit it.
 # Runs again whenever Docker restarts (Docker recreates the namespace).
 PartOf=docker.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/local/bin/ipforward.sh
+# Docker creates the namespace shortly after it starts.
+ExecStartPre={{ pvelabctl_path }} guest wait-path --timeout=2m /run/docker/netns/ingress_sbox
+ExecStart=/usr/bin/nsenter --net=/run/docker/netns/ingress_sbox /usr/sbin/sysctl -w net.ipv4.ip_forward=1
 
 [Install]
 WantedBy=multi-user.target docker.service

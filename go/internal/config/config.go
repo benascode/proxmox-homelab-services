@@ -21,6 +21,7 @@ type Infrastructure struct {
 	Templates       Templates            `yaml:"templates"`
 	OPNsense        OPNsense             `yaml:"opnsense"`
 	Runner          Runner               `yaml:"runner"`
+	Backup          Backup               `yaml:"backup"`
 	Containers      map[string]Container `yaml:"containers"`
 	VirtualMachines map[string]VM        `yaml:"virtual_machines"`
 
@@ -77,6 +78,16 @@ type Runner struct {
 	DiskSize   int         `yaml:"disk_size"`
 	DNS        []string    `yaml:"dns"`
 	Interfaces []Interface `yaml:"interfaces"`
+}
+
+// Backup is the vzdump job of "pvelabctl pve backup-job": the guests whose
+// data OpenTofu cannot recreate (state database, Vault).
+type Backup struct {
+	Storage    string `yaml:"storage"`
+	Schedule   string `yaml:"schedule"`
+	KeepDaily  int    `yaml:"keep_daily"`
+	KeepWeekly int    `yaml:"keep_weekly"`
+	VMIDs      []int  `yaml:"vmids"`
 }
 
 // Interface is one network interface of the runner container.
@@ -159,6 +170,14 @@ func (i *Infrastructure) validate() error {
 	}
 	if len(i.Runner.Interfaces) == 0 {
 		errs = append(errs, errors.New("runner.interfaces must not be empty"))
+	}
+	if b := i.Backup; b.Storage != "" {
+		if b.Schedule == "" || len(b.VMIDs) == 0 {
+			errs = append(errs, errors.New("backup needs schedule and vmids"))
+		}
+		if b.KeepDaily < 1 || b.KeepWeekly < 0 {
+			errs = append(errs, errors.New("backup.keep_daily must be at least 1, keep_weekly not negative"))
+		}
 	}
 	for _, b := range i.Network.Bridges {
 		if b.Name == "" || b.Name == "vmbr0" {

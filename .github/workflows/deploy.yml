@@ -101,6 +101,9 @@ jobs:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
       - name: Build pvelabctl
+        # Static: Ansible copies it to the guests ("pvelabctl guest").
+        env:
+          CGO_ENABLED: "0"
         run: go -C go build -trimpath -o "$RUNNER_TEMP/pvelabctl" ./cmd/pvelabctl
       - name: Install pinned tools
         # Cached in the runner user's home - checkout cleans the workspace.
@@ -122,9 +125,15 @@ jobs:
       - name: tofu apply
         if: inputs.action == 'apply'
         run: tofu -chdir=terraform apply -parallelism=1 tfplan
+      # Right after the apply: addresses may have changed even if a later
+      # step fails. Read by the workflow "Renew certificates".
+      - name: Keep the inventory
+        if: inputs.action == 'apply'
+        run: install -D -m 0600 ansible/inventory/hosts.yml "$HOME/.cache/pvelab/hosts.yml"
       - name: ansible-playbook
         if: inputs.action == 'apply'
         env:
+          PVELABCTL: ${{ runner.temp }}/pvelabctl
           GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
           PORTAINER_ADMIN_PASSWORD: ${{ secrets.PORTAINER_ADMIN_PASSWORD }}
           DESKTOP_PASSWORD: ${{ secrets.DESKTOP_PASSWORD }}
@@ -144,7 +153,9 @@ jobs:
         run: '"$RUNNER_TEMP/pvelabctl" metrics register'
       - name: tofu destroy
         if: inputs.action == 'destroy'
-        run: tofu -chdir=terraform destroy -auto-approve
+        run: |
+          tofu -chdir=terraform destroy -auto-approve
+          rm -f "$HOME/.cache/pvelab/hosts.yml"
       - name: Remove secrets from the runner
         if: always()
         run: rm -f "$RUNNER_TEMP/pvelabctl" terraform/tfplan

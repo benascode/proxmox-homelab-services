@@ -41,6 +41,19 @@ opnsense:
   cores: 2
   disk_size: 32
 
+# --- Backups (vzdump job created by "pvelabctl pve backup-job") ---
+# Guests whose data OpenTofu cannot recreate: the runner (state database
+# and its daily dumps) and Vault (PKI, Raft snapshots, unseal key and root
+# token). Use a storage outside this host (NFS/CIFS share, Proxmox Backup
+# Server) with "backup" content; "local" only protects against mistakes,
+# not against a lost disk.
+backup:
+  storage: "local"
+  schedule: "02:30"
+  keep_daily: 7
+  keep_weekly: 4
+  vmids: [10011, 10160]
+
 # --- Self-hosted CI runner (created by "pvelabctl pve runner") ---
 runner:
   vmid: 10011

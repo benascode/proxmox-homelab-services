@@ -47,6 +47,11 @@ loki.write "gateway" {
 // ---- Host metrics -------------------------------------------------------
 prometheus.exporter.unix "host" {
   disable_collectors = {{ alloy_agent_disabled_collectors | to_json }}
+
+  // *.prom files of other roles, e.g. homelab_cert_not_after_seconds.
+  textfile {
+    directory = "{{ node_textfile_dir }}"
+  }
 }
 
 prometheus.scrape "host" {

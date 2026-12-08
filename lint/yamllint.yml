@@ -1,5 +1,6 @@
 ---
 # yamllint configuration (workflows, CI config, Ansible, declaration file).
+# Not found automatically here: set YAMLLINT_CONFIG_FILE to this file.
 extends: default
 
 ignore: |
@@ -8,6 +9,10 @@ ignore: |
   terraform/.terraform/
 
 rules:
+  # Settings ansible-lint expects (otherwise its fix mode is disabled).
+  comments-indentation: disable
+  braces:
+    max-spaces-inside: 1
   # Long Jinja expressions and URLs do not wrap sensibly.
   line-length: disable
   # GitHub's "on:" key is not a boolean.

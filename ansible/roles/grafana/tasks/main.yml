@@ -41,6 +41,56 @@
     mode: "0640"
   notify: Restart Grafana
 
+- name: Provision the alert rules and the mail contact point
+  ansible.builtin.template:
+    src: alerting.yml.j2
+    dest: /etc/grafana/provisioning/alerting/homelab.yml
+    owner: root
+    group: grafana
+    mode: "0640"
+  notify: Restart Grafana
+
+# Environment variables override grafana.ini; the file holds the mailbox
+# password and is only read by systemd (root). to_json quotes it the way
+# systemd expects (double quotes, \\ and \" escaped).
+- name: Deploy the SMTP settings
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (role grafana)
+      GF_SMTP_ENABLED={{ grafana_smtp_enabled | lower }}
+      GF_SMTP_HOST={{ grafana_smtp_host }}
+      GF_SMTP_USER={{ grafana_alert_email }}
+      GF_SMTP_PASSWORD={{ mail_password | to_json(ensure_ascii=False) }}
+      GF_SMTP_FROM_ADDRESS={{ grafana_alert_email }}
+      GF_SMTP_FROM_NAME=Grafana
+      GF_SMTP_STARTTLS_POLICY=MandatoryStartTLS
+    dest: /etc/grafana/smtp.env
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart Grafana
+
+- name: Create the drop-in directory of the service
+  ansible.builtin.file:
+    path: /etc/systemd/system/grafana-server.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Load the SMTP settings into the service
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (role grafana)
+      [Service]
+      EnvironmentFile=/etc/grafana/smtp.env
+    dest: /etc/systemd/system/grafana-server.service.d/smtp.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: [Reload systemd, Restart Grafana]
+
 - name: Create the dashboard directory
   ansible.builtin.file:
     path: "{{ grafana_dashboards_dir }}"

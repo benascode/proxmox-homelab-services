@@ -12,3 +12,7 @@ pki_cert_owner: root
 pki_cert_group: root
 pki_cert_ttl: 2160h              # 90 days
 pki_cert_renew_before: 2592000   # 30 days
+# Expiry metric: certificates listed here are exported through the
+# textfile collector of the Alloy agent (same directory there).
+pki_cert_list: /etc/ssl/homelab-certs.list
+pki_cert_textfile_dir: "{{ node_textfile_dir }}"

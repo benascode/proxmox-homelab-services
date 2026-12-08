@@ -17,3 +17,7 @@ vault_pki_int_ttl: 43800h           # 5 years
 vault_pki_cert_ttl: 2160h           # 90 days (renewed by pki_cert)
 vault_pki_root_cn: Homelab Root CA
 vault_pki_int_cn: Homelab Intermediate CA
+# Daily Raft snapshot (vault-snapshot.timer), copied off the container by
+# the vzdump job of "pvelabctl pve backup-job".
+vault_backup_dir: /var/backups/vault
+vault_backup_keep_days: 14

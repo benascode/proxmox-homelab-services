@@ -1,0 +1,47 @@
+---
+# Renews the lab certificates (Vault PKI) that expire within 30 days and
+# reloads the services that use them. Nothing else changes. Run weekly
+# by the workflow "Renew certificates" (inventory from the last deploy);
+# site.yml does the same on every deploy.
+
+- name: Vault listener certificate
+  hosts: vault
+  gather_facts: false
+  tasks:
+    # pki_cert checks against it and pki_trust installs it.
+    - name: Refresh the root CA on the runner
+      ansible.builtin.include_role:
+        name: vault
+        tasks_from: root-ca.yml
+
+    - name: Renew the certificate
+      ansible.builtin.include_role:
+        name: vault
+        tasks_from: cert.yml
+
+- name: FreeRADIUS server certificate
+  hosts: radius
+  gather_facts: false
+  tasks:
+    - name: Renew the certificate
+      ansible.builtin.include_role:
+        name: freeradius
+        tasks_from: cert.yml
+
+- name: UniFi server certificate
+  hosts: unifi
+  gather_facts: false
+  tasks:
+    - name: Renew the certificate
+      ansible.builtin.include_role:
+        name: unifi
+        tasks_from: cert.yml
+
+- name: Mail server certificate
+  hosts: mail
+  gather_facts: false
+  tasks:
+    - name: Renew the certificate
+      ansible.builtin.include_role:
+        name: mail
+        tasks_from: cert.yml

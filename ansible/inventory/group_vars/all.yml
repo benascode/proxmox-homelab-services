@@ -22,7 +22,10 @@ radius_user_password: "{{ lookup('env', 'RADIUS_USER_PASSWORD') }}"
 unifi_mongo_password: "{{ lookup('env', 'UNIFI_MONGO_PASSWORD') }}"
 unifi_mongo_root_password: "{{ lookup('env', 'UNIFI_MONGO_ROOT_PASSWORD') }}"
 
-# Password of the mailbox homelab@<mail_domain> (CI secret MAIL_PASSWORD).
+# Mailbox <mail_user>@<mail_domain> on the mail server; Grafana sends its
+# alerts there. Password: CI secret MAIL_PASSWORD.
+mail_domain: home.arpa
+mail_user: homelab
 mail_password: "{{ lookup('env', 'MAIL_PASSWORD') }}"
 
 # Observability ports, shared by listeners and clients
@@ -30,6 +33,10 @@ mimir_http_port: 9009
 loki_http_port: 3100
 alloy_gateway_logs_port: 3100      # Loki push API for the agents
 alloy_gateway_metrics_port: 9090   # Prometheus remote write for the agents
+
+# Textfile collector of the Alloy agent (*.prom files, e.g. the expiry
+# metric of the lab certificates written by pki_cert).
+node_textfile_dir: /var/lib/node-textfile
 
 # Observability endpoints
 alloy_gateway_host: "{{ hostvars[groups['alloy_gateway'][0]]['ansible_host'] }}"
@@ -49,6 +56,8 @@ vault_host: "{{ groups['vault'][0] }}"
 vault_local_port: 8210
 vault_local_url: "http://127.0.0.1:{{ vault_local_port }}"
 vault_init_file: /root/vault-init.json
+# Guest helpers ("pvelabctl guest ..."), installed by the pvelabctl role.
+pvelabctl_path: /usr/local/bin/pvelabctl
 # Root CA in the trust store of the guests (pki_trust, pki_cert).
 pki_trust_file: /usr/local/share/ca-certificates/homelab-root-ca.crt
 # Root CA on the runner (written by the vault role, read by pki_trust).

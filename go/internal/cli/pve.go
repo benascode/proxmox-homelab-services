@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"sort"
@@ -39,6 +40,7 @@ func (a *app) pveCommand() *cobra.Command {
 		a.runnerRegisterCommand(),
 		a.simple("runner-ca", "Trust the Proxmox root CA in the runner container (TLS check of the API)", a.runRunnerCA),
 		a.simple("state-db", "Install PostgreSQL for the OpenTofu state in the runner container (idempotent)", a.runStateDB),
+		a.simple("backup-job", "Create or update the vzdump job for the runner and Vault (declaration: backup)", a.runBackupJob),
 		a.simple("teardown", "Destroy everything the lab created on the host", a.runTeardown),
 		a.setupCommand(),
 	)
@@ -260,7 +262,7 @@ func (a *app) runLXCTemplate(ctx context.Context) error {
 	infra := a.infra
 	a.step("Providing the latest %s LXC template", infra.Templates.LXCPrefix)
 	// The appliance index is a cached file; refreshing it has no API.
-	if err := s.run(ctx, "pveam update >/dev/null"); err != nil {
+	if err := s.onHost().quiet(ctx, "pveam", "update"); err != nil {
 		a.warn("could not refresh the appliance index (%v) - using the cached one", err)
 	}
 	apps, err := s.api.Appliances(ctx, s.node)
@@ -340,13 +342,20 @@ func (a *app) runVMTemplate(ctx context.Context) error {
 	}
 	defer cleanup()
 	a.step("Injecting qemu-guest-agent into the image (SSH)")
-	if err := s.run(ctx, `set -e
-command -v virt-customize >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -q libguestfs-tools
-virt-customize -q -a `+sshx.Quote(imagePath)+` --install qemu-guest-agent --run-command 'systemctl enable qemu-guest-agent' --truncate /etc/machine-id`); err != nil {
+	h := s.onHost("DEBIAN_FRONTEND=noninteractive")
+	if ok, err := h.test(ctx, "test", "-x", "/usr/bin/virt-customize"); err != nil {
+		return err
+	} else if !ok {
+		if err := h.run(ctx, "apt-get", "install", "-y", "-q", "libguestfs-tools"); err != nil {
+			return err
+		}
+	}
+	if err := h.run(ctx, "virt-customize", "-q", "-a", imagePath, "--install", "qemu-guest-agent",
+		"--run-command", "systemctl enable qemu-guest-agent", "--truncate", "/etc/machine-id"); err != nil {
 		return err
 	}
 
-	keys, err := s.output(ctx, `grep ' iac$' ~/.ssh/authorized_keys || true`)
+	keys, err := s.iacKeys(ctx)
 	if err != nil {
 		return err
 	}
@@ -414,7 +423,7 @@ func (a *app) fetchVMImage(ctx context.Context, s *session) (string, string, fun
 				a.warn("could not remove %s: %v", volid, err)
 			}
 		}
-		path, err := s.output(ctx, "pvesm path "+sshx.Quote(volid))
+		path, err := s.onHost().output(ctx, "pvesm", "path", volid)
 		if err != nil {
 			cleanup()
 			return "", "", nil, err
@@ -423,13 +432,13 @@ func (a *app) fetchVMImage(ctx context.Context, s *session) (string, string, fun
 		return volid, path, cleanup, nil
 	}
 	a.info("storage %s has no import content - downloading over SSH", infra.Proxmox.FileStorage)
-	dir, err := s.output(ctx, "mktemp -d /var/tmp/pvelab-image.XXXXXX")
+	dir, err := s.onHost().output(ctx, "mktemp", "-d", "/var/tmp/pvelab-image.XXXXXX")
 	if err != nil {
 		return "", "", nil, err
 	}
-	cleanup := func() { _, _ = s.output(bg, "rm -rf "+sshx.Quote(dir)) }
+	cleanup := func() { _ = s.onHost().quiet(bg, "rm", "-rf", dir) }
 	path := dir + "/" + file
-	if err := s.run(ctx, "curl -fsSL --retry 3 -o "+sshx.Quote(path)+" "+sshx.Quote(src)); err != nil {
+	if err := s.onHost().run(ctx, "curl", "-fsSL", "--retry", "3", "-o", path, src); err != nil {
 		cleanup()
 		return "", "", nil, err
 	}
@@ -547,6 +556,15 @@ func (a *app) runTeardown(ctx context.Context) error {
 			}
 			a.ok("%s removed", it.VolID)
 		}
+	}
+
+	a.step("Removing the backup job")
+	if done, err := s.api.DeleteBackupJob(ctx, backupJobID, bridgeMarker); errors.Is(err, pve.ErrForeignBackupJob) {
+		a.warn("%v", err)
+	} else if err != nil {
+		return err
+	} else if done {
+		a.ok("backup job %s removed (existing backups stay on the storage)", backupJobID)
 	}
 
 	a.step("Removing the metric server")

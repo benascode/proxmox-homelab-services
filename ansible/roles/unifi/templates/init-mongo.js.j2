@@ -1,0 +1,16 @@
+// {{ ansible_managed }}
+// Runs once on an empty database (mongosh, authenticated as root by the
+// image entrypoint): creates the UniFi user (linuxserver.io). Names and
+// password come from the container environment.
+const env = process.env;
+const name = env.MONGO_DBNAME;
+db.getSiblingDB(env.MONGO_AUTHSOURCE).createUser({
+  user: env.MONGO_USER,
+  pwd: env.MONGO_PASS,
+  roles: [
+    { db: name, role: "dbOwner" },
+    { db: name + "_stat", role: "dbOwner" },
+    { db: name + "_audit", role: "dbOwner" },
+    { db: "admin", role: "clusterMonitor" },
+  ],
+});

@@ -1,0 +1,71 @@
+---
+# Server certificate from Vault, served by UniFi from its Java keystore
+# (PKCS#12, alias "unifi", the fixed password of the application). The
+# keystore is rebuilt and UniFi restarted when it holds another
+# certificate, e.g. the self-signed one of the first start or an expired
+# one. Also run on its own by playbooks/renew-certs.yml.
+- name: Issue the server certificate
+  ansible.builtin.include_role:
+    name: pki_cert
+  vars:
+    pki_cert_dir: "{{ unifi_dir }}/tls"
+
+- name: Compare the keystore with the certificate
+  ansible.builtin.command:
+    argv:
+      - "{{ pvelabctl_path }}"
+      - guest
+      - keystore
+      - check
+      - --keystore={{ unifi_keystore }}
+      - --password={{ unifi_keystore_password }}
+      - --cert={{ unifi_dir }}/tls/cert.pem
+  register: unifi_keystore_check
+  changed_when: false
+  failed_when: false
+
+- name: Build the keystore from the certificate
+  when: unifi_keystore_check.rc != 0
+  block:
+    # Built in the root-only tls directory; the data directory belongs to
+    # the application, so the file is put in place by the application user
+    # inside the container (no root write into a directory it controls).
+    - name: Write the keystore
+      # openssl: UniFi needs the alias "unifi" on the key entry, which the
+      # Go PKCS#12 library cannot set. The password is the public default.
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - pkcs12
+          - -export
+          - -name
+          - unifi
+          - -in
+          - "{{ unifi_dir }}/tls/cert.pem"
+          - -inkey
+          - "{{ unifi_dir }}/tls/key.pem"
+          - -passout
+          - pass:{{ unifi_keystore_password }}
+          - -out
+          - "{{ unifi_dir }}/tls/keystore.p12"
+      changed_when: true
+
+    - name: Read the keystore
+      ansible.builtin.slurp:
+        src: "{{ unifi_dir }}/tls/keystore.p12"
+      register: unifi_keystore_new
+      no_log: true
+
+    - name: Replace the keystore as the application user
+      ansible.builtin.command:
+        cmd: >-
+          docker compose --project-directory {{ unifi_dir }} exec -T -u 1000:1000 unifi
+          sh -c 'set -e; umask 027; mkdir -p /config/data;
+          base64 -d > /config/data/keystore.new; mv -f /config/data/keystore.new /config/data/keystore'
+        stdin: "{{ unifi_keystore_new.content }}"
+      changed_when: true
+      no_log: true
+
+    - name: Restart UniFi for the new certificate
+      ansible.builtin.command: docker compose --project-directory {{ unifi_dir }} restart unifi
+      changed_when: true

@@ -1,0 +1,58 @@
+---
+# Renews the lab certificates once a week on the self-hosted runner:
+# only the certificate tasks of vault, freeradius, unifi and mail
+# (playbooks/renew-certs.yml), against the inventory of the last apply.
+# Needs no secrets: Vault issues through "pvelabctl guest vault issue" on
+# its own container, Ansible uses the runner's SSH key.
+name: Renew certificates
+
+on:  # yamllint disable-line rule:truthy
+  schedule:
+    # Weekly: certificates are renewed in their last 30 days, so every
+    # certificate gets at least three attempts before it expires.
+    - cron: "17 3 * * 1"   # Mondays, 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Shares the lock with Deploy: never runs during an apply.
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  renew:
+    # Scheduled runs use the default branch; manual runs only from main.
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, proxmox-runner]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: Build pvelabctl
+        # Static: Ansible copies it to the guests ("pvelabctl guest").
+        env:
+          CGO_ENABLED: "0"
+        run: go -C go build -trimpath -o "$RUNNER_TEMP/pvelabctl" ./cmd/pvelabctl
+      - name: Install pinned tools
+        # Cached in the runner user's home - checkout cleans the workspace.
+        run: '"$RUNNER_TEMP/pvelabctl" tools install --dir "$HOME/.cache/pvelab-tools" >> "$GITHUB_PATH"'
+      - name: Use the inventory of the last apply
+        run: |
+          inv="$HOME/.cache/pvelab/hosts.yml"
+          [ -s "$inv" ] || { echo "::error::$inv missing - run Deploy (apply) first"; exit 1; }
+          cp "$inv" ansible/inventory/hosts.yml
+      - name: ansible-playbook
+        env:
+          PVELABCTL: ${{ runner.temp }}/pvelabctl
+        working-directory: ansible
+        run: ansible-playbook -i inventory/hosts.yml playbooks/renew-certs.yml
+      - name: Remove the build
+        if: always()
+        run: rm -f "$RUNNER_TEMP/pvelabctl"

@@ -1,0 +1,26 @@
+---
+# Root CA (public, read without token) for the runner. Also run by
+# playbooks/renew-certs.yml, whose runner may lack the copy.
+- name: Read the root CA certificate
+  ansible.builtin.uri:
+    url: "{{ vault_local_url }}/v1/pki/ca/pem"
+    return_content: true
+  register: vault_root_pem
+
+# The runner keeps the root CA to verify the lab services (pki_trust and
+# the TLS checks of the roles).
+- name: Create the PKI directory on the runner
+  ansible.builtin.file:
+    path: "{{ pki_root_ca_local | dirname }}"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  become: false
+
+- name: Store the root CA on the runner
+  ansible.builtin.copy:
+    content: "{{ vault_root_pem.content | trim }}\n"
+    dest: "{{ pki_root_ca_local }}"
+    mode: "0644"
+  delegate_to: localhost
+  become: false

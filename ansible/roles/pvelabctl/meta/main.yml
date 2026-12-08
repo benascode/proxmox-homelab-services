@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: Ben Schwarz
+  description: "pvelabctl on the guest for its \"guest\" helper commands"
+  license: MIT
+  min_ansible_version: "2.18"
+  platforms:
+    - name: Debian
+      versions: [trixie]
+dependencies: []
