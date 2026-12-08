@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # yamllint and ansible-lint read their shared configuration from lint/.
+  YAMLLINT_CONFIG_FILE: ${{ github.workspace }}/lint/yamllint.yml
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -82,7 +86,7 @@ jobs:
         run: ansible-lint
       - name: ansible syntax check
         working-directory: ansible
-        run: ansible-playbook --syntax-check -i localhost, playbooks/site.yml
+        run: ansible-playbook --syntax-check -i localhost, playbooks/site.yml playbooks/renew-certs.yml
 
   test:
     runs-on: ubuntu-26.04

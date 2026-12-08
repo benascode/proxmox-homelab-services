@@ -20,6 +20,14 @@
     append: true
   notify: Restart Alloy
 
+- name: Create the textfile collector directory
+  ansible.builtin.file:
+    path: "{{ node_textfile_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Deploy the agent configuration
   ansible.builtin.template:
     src: config.alloy.j2

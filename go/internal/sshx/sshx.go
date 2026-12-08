@@ -154,14 +154,6 @@ func firstWord(s string) string {
 	return s
 }
 
-// Upload writes data to path on the host with the given mode, using cat
-// over the session (no SFTP subsystem needed).
-func (c *Client) Upload(ctx context.Context, path string, data []byte, mode os.FileMode) error {
-	cmd := fmt.Sprintf("umask 077 && cat > %s && chmod %o %s", Quote(path), mode.Perm(), Quote(path))
-	_, err := c.Run(ctx, cmd, bytes.NewReader(data), nil)
-	return err
-}
-
 // Quote quotes s for a POSIX shell.
 func Quote(s string) string {
 	if s != "" && strings.IndexFunc(s, func(r rune) bool {

@@ -16,7 +16,7 @@ services:
       MONGO_AUTHSOURCE: admin
     volumes:
       - ./mongo:/data/db
-      - ./init-mongo.sh:/docker-entrypoint-initdb.d/init-mongo.sh:ro
+      - ./init-mongo.js:/docker-entrypoint-initdb.d/init-mongo.js:ro
     networks: [backend]
 
   unifi:

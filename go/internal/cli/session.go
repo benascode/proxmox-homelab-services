@@ -220,26 +220,6 @@ func (l *lazyPvesh) Do(ctx context.Context, method, path string, params url.Valu
 	return l.p.Do(ctx, method, path, params, out)
 }
 
-// run executes a shell command on the host and streams its output.
-func (s *session) run(ctx context.Context, cmd string) error {
-	c, err := s.SSH(ctx)
-	if err != nil {
-		return err
-	}
-	_, err = c.Run(ctx, cmd, nil, &prefixWriter{w: s.a.out})
-	return err
-}
-
-// output executes a shell command on the host and returns stdout.
-func (s *session) output(ctx context.Context, cmd string) (string, error) {
-	c, err := s.SSH(ctx)
-	if err != nil {
-		return "", err
-	}
-	out, err := c.Run(ctx, cmd, nil, nil)
-	return strings.TrimSpace(string(out)), err
-}
-
 // prefixWriter indents streamed remote output line by line. stdout and
 // stderr of a session are copied concurrently, hence the mutex.
 type prefixWriter struct {

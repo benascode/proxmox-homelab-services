@@ -81,12 +81,21 @@
   register: kubernetes_node_containerd_config
 
 - name: Write the default containerd config
-  ansible.builtin.shell: set -o pipefail && containerd config default > /etc/containerd/config.toml
-  args:
-    executable: /bin/bash
   when: "'SystemdCgroup' not in (kubernetes_node_containerd_config.content | b64decode)"
-  changed_when: true
-  notify: Restart containerd
+  block:
+    - name: Read the default containerd config
+      ansible.builtin.command: containerd config default
+      register: kubernetes_node_containerd_default
+      changed_when: false
+
+    - name: Store the default containerd config
+      ansible.builtin.copy:
+        content: "{{ kubernetes_node_containerd_default.stdout }}\n"
+        dest: /etc/containerd/config.toml
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart containerd
 
 - name: Use the systemd cgroup driver
   ansible.builtin.replace:

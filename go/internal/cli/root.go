@@ -68,7 +68,10 @@ pinned toolchain for CI.
 
 Host commands use the Proxmox API (root@pam login) and fall back to pvesh over
 SSH when the API is not reachable. Steps that have no API (image
-customisation, OPNsense image, commands inside the runner container) use SSH.`,
+customisation, OPNsense image, commands inside the runner container) use SSH.
+
+"pvelabctl guest" holds the helpers Ansible installs on the lab guests
+(Vault unseal/snapshot/issue, certificate checks and metrics, keystore).`,
 		Version:       Version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -90,7 +93,7 @@ customisation, OPNsense image, commands inside the runner container) use SSH.`,
 	_ = root.MarkPersistentFlagFilename("config", "yml", "yaml")
 	_ = root.MarkPersistentFlagFilename("ssh-key")
 
-	root.AddCommand(a.pveCommand(), a.infraCommand(), a.metricsCommand(), a.toolsCommand())
+	root.AddCommand(a.pveCommand(), a.infraCommand(), a.metricsCommand(), a.toolsCommand(), a.guestCommand())
 	return root
 }
 

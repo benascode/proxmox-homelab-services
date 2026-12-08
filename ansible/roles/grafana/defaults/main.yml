@@ -7,3 +7,12 @@ grafana_dashboards_dir: /var/lib/grafana/dashboards
 grafana_dashboards:
   - proxmox-dashboard.json
   - loki-dashboard.json
+# Alerts (provisioning/alerting): mail to the lab mailbox through the
+# mail server (submission, STARTTLS, login as that mailbox). Without a
+# "mail" host Grafana keeps the alerts in its UI only.
+grafana_alert_email: "{{ mail_user }}@{{ mail_domain }}"
+grafana_smtp_enabled: "{{ groups['mail'] | default([]) | length > 0 }}"
+grafana_smtp_host: "{{ hostvars[groups['mail'][0]]['ansible_host'] ~ ':587' if grafana_smtp_enabled else '' }}"
+grafana_cert_alert_days: 21
+# Guests with lab certificates: each must report its expiry metric.
+grafana_cert_hosts: "{{ ['vault', 'radius', 'unifi', 'mail'] | map('extract', groups) | select('defined') | flatten | unique }}"

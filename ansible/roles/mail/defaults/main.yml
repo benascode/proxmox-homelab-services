@@ -4,8 +4,7 @@
 # One mail domain with one mailbox; clients use submission (587, STARTTLS)
 # and IMAPS (993) with the Vault certificate. No WAN port forward: the lab
 # certificate is not publicly trusted.
-mail_domain: home.arpa
-mail_user: homelab                 # mailbox <mail_user>@<mail_domain>
+# mail_domain and mail_user: group_vars/all.yml (Grafana alerts use them).
 mail_vmail_uid: 2000
 mail_vmail_dir: /var/vmail
 mail_cert_dir: /etc/ssl/mail

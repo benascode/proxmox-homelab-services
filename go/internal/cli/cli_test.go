@@ -6,6 +6,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -72,7 +75,7 @@ func TestCommandTree(t *testing.T) {
 	root := a.rootCommand()
 	for _, path := range [][]string{
 		{"pve", "user"}, {"pve", "bridges"}, {"pve", "vm-template"}, {"pve", "lxc-template"},
-		{"pve", "opnsense"}, {"pve", "opnsense-eject"}, {"pve", "state-db"}, {"pve", "runner-register"}, {"pve", "runner-ca"}, {"pve", "runner"}, {"pve", "teardown"}, {"pve", "setup"}, {"pve", "ssh-key"},
+		{"pve", "opnsense"}, {"pve", "opnsense-eject"}, {"pve", "state-db"}, {"pve", "backup-job"}, {"pve", "runner-register"}, {"pve", "runner-ca"}, {"pve", "runner"}, {"pve", "teardown"}, {"pve", "setup"}, {"pve", "ssh-key"},
 		{"infra", "sync"}, {"metrics", "register"}, {"tools", "install"},
 	} {
 		if c, _, err := root.Find(path); err != nil || c.Name() != path[len(path)-1] {
@@ -162,5 +165,30 @@ func TestOwnBridge(t *testing.T) {
 		if ownBridge(pve.NetworkIface{Comments: c}) {
 			t.Errorf("comment %q must not count as own bridge", c)
 		}
+	}
+}
+
+func TestBackupJobNeedsStorage(t *testing.T) {
+	// Self-contained: no backup section and no host, so the command can
+	// never reach a real Proxmox host.
+	t.Setenv("PVE_HOST", "")
+	data, err := os.ReadFile("../../../config/infrastructure.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	decl := regexp.MustCompile(`(?m)^backup:\n(?:[ #].*\n|\n)*?(?:^\S)`).ReplaceAllStringFunc(string(data), func(m string) string { return m[len(m)-1:] })
+	if strings.Contains(decl, "\nbackup:") {
+		t.Fatal("backup section not removed")
+	}
+	p := filepath.Join(t.TempDir(), "infrastructure.yml")
+	if err := os.WriteFile(p, []byte(decl), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := (&app{out: io.Discard, errOut: io.Discard, in: strings.NewReader("")}).rootCommand()
+	root.SetArgs([]string{"--config", p, "pve", "backup-job"})
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "backup.storage") {
+		t.Fatalf("want backup.storage error, got %v", err)
 	}
 }

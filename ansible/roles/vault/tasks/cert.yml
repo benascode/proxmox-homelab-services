@@ -1,0 +1,18 @@
+---
+# Listener certificate of Vault from its own PKI; reloaded on renewal.
+# Also run on its own by playbooks/renew-certs.yml.
+- name: Issue the listener certificate of Vault
+  ansible.builtin.include_role:
+    name: pki_cert
+  vars:
+    pki_cert_dir: "{{ vault_tls_dir }}"
+    pki_cert_file: tls.crt
+    pki_cert_key_file: tls.key
+    pki_cert_owner: vault
+    pki_cert_group: vault
+
+- name: Reload Vault for a new listener certificate
+  ansible.builtin.systemd_service:
+    name: vault
+    state: reloaded
+  when: pki_cert_issued is defined and pki_cert_issued is changed

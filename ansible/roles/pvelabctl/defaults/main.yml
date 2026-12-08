@@ -1,0 +1,5 @@
+---
+# pvelabctl built by the workflow on the runner (static linux/amd64);
+# the guests run its "guest" commands (no shell scripts on the guests).
+# Install path: pvelabctl_path (group_vars, used by other roles).
+pvelabctl_binary: "{{ lookup('ansible.builtin.env', 'PVELABCTL') }}"

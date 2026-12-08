@@ -1,4 +1,8 @@
 ---
+- name: Install Docker
+  ansible.builtin.import_role:
+    name: docker
+
 - name: Check the MongoDB passwords
   ansible.builtin.assert:
     that:
@@ -52,7 +56,12 @@
     mode: "{{ item.mode }}"
   loop:
     - {src: compose.yml.j2, dest: compose.yml, mode: "0644"}
-    - {src: init-mongo.sh.j2, dest: init-mongo.sh, mode: "0755"}
+    - {src: init-mongo.js.j2, dest: init-mongo.js, mode: "0644"}
+
+- name: Remove the former MongoDB init script
+  ansible.builtin.file:
+    path: "{{ unifi_dir }}/init-mongo.sh"
+    state: absent
 
 # Always reconciled (idempotent): recreates changed or removed containers.
 - name: Start the stack
@@ -60,11 +69,15 @@
   register: unifi_up
   changed_when: "'Started' in unifi_up.stderr or 'Recreated' in unifi_up.stderr or 'Created' in unifi_up.stderr"
 
-# Checked from the runner: proves that LAN clients reach the UI.
+- name: Serve the lab certificate
+  ansible.builtin.include_tasks: cert.yml
+
+# Checked from the runner against the lab root CA: proves that LAN
+# clients reach the UI with the Vault certificate.
 - name: Wait for the UniFi web interface
   ansible.builtin.uri:
     url: "https://{{ ansible_host }}:{{ unifi_https_port }}/status"
-    validate_certs: false   # UniFi keeps its own self-signed certificate
+    ca_path: "{{ pki_root_ca_local }}"
   delegate_to: localhost
   become: false
   register: unifi_status

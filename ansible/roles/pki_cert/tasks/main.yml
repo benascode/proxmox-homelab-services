@@ -5,6 +5,10 @@
   ansible.builtin.include_role:
     name: pki_trust
 
+- name: Install pvelabctl (certificate check and expiry metric)
+  ansible.builtin.include_role:
+    name: pvelabctl
+
 - name: Create the certificate directory
   ansible.builtin.file:
     path: "{{ pki_cert_dir }}"
@@ -14,18 +18,18 @@
     mode: "0750"
 
 # Reissue unless the certificate chains to the current root CA, matches
-# name and address, belongs to the key and is valid long enough.
+# names and addresses, belongs to the key and is valid long enough.
 - name: Check the current certificate
-  ansible.builtin.shell:
-    cmd: >-
-      set -e;
-      c={{ pki_cert_dir }}/{{ pki_cert_file }}; k={{ pki_cert_dir }}/{{ pki_cert_key_file }};
-      openssl x509 -noout -checkend {{ pki_cert_renew_before }} -in "$c";
-      openssl verify -CAfile {{ pki_trust_file }} -untrusted "$c"
-      -verify_hostname {{ pki_cert_common_name }}
-      {% for ip in pki_cert_ip_sans %}-verify_ip {{ ip }} {% endfor %}"$c";
-      [ "$(openssl x509 -noout -pubkey -in "$c")" = "$(openssl pkey -pubout -in "$k")" ]
-    executable: /bin/bash
+  ansible.builtin.command:
+    argv: >-
+      {{ [pvelabctl_path, 'guest', 'cert', 'check',
+          '--cert', pki_cert_dir ~ '/' ~ pki_cert_file,
+          '--key', pki_cert_dir ~ '/' ~ pki_cert_key_file,
+          '--ca', pki_trust_file,
+          '--name', pki_cert_common_name,
+          '--renew-before', pki_cert_renew_before ~ 's']
+         + (pki_cert_alt_names | map('regex_replace', '^', '--alt-name=') | list)
+         + (pki_cert_ip_sans | map('regex_replace', '^', '--ip=') | list) }}
   register: pki_cert_check
   changed_when: false
   failed_when: false
@@ -35,7 +39,7 @@
   block:
     - name: Request the certificate from Vault
       ansible.builtin.command:
-        cmd: /usr/local/sbin/pki-issue
+        argv: ["{{ pvelabctl_path }}", guest, vault, issue, "--addr={{ vault_local_url }}", "--init-file={{ vault_init_file }}"]
         stdin: >-
           {{ {'common_name': pki_cert_common_name,
               'alt_names': pki_cert_alt_names | join(','),
@@ -79,3 +83,73 @@
   loop:
     - {file: "{{ pki_cert_key_file }}", mode: "0640"}
     - {file: "{{ pki_cert_file }}", mode: "0644"}
+
+# ---- Expiry metric (Grafana alert, see the grafana role) ----------------
+- name: List the certificate for the expiry metric
+  ansible.builtin.lineinfile:
+    path: "{{ pki_cert_list }}"
+    line: "{{ pki_cert_dir }}/{{ pki_cert_file }}"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Remove the former expiry metric script
+  ansible.builtin.file:
+    path: /usr/local/sbin/cert-expiry-metrics
+    state: absent
+
+# Also created by alloy_agent, which runs later in site.yml.
+- name: Create the textfile collector directory
+  ansible.builtin.file:
+    path: "{{ pki_cert_textfile_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy the expiry metric service and timer
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/cert-expiry-metrics.{{ item.unit }}"
+    content: "{{ item.content }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - unit: service
+      content: |
+        # Managed by Ansible
+        [Unit]
+        Description=Write the expiry of the lab certificates as a metric
+
+        [Service]
+        Type=oneshot
+        ExecStart={{ pvelabctl_path }} guest cert metrics --list={{ pki_cert_list }} --dir={{ pki_cert_textfile_dir }}
+    - unit: timer
+      content: |
+        # Managed by Ansible
+        [Unit]
+        Description=Hourly expiry metric of the lab certificates
+
+        [Timer]
+        OnBootSec=2min
+        OnUnitActiveSec=1h
+
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: cert-expiry-metrics.{{ item.unit }}
+
+- name: Enable the expiry metric timer
+  ansible.builtin.systemd_service:
+    name: cert-expiry-metrics.timer
+    state: started
+    enabled: true
+    daemon_reload: true
+
+# Refreshed right away: a renewed certificate must not raise the alert
+# until the next timer run.
+- name: Update the expiry metric
+  ansible.builtin.command:
+    argv: ["{{ pvelabctl_path }}", guest, cert, metrics, "--list={{ pki_cert_list }}", "--dir={{ pki_cert_textfile_dir }}"]
+  changed_when: false

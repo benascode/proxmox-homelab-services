@@ -1,5 +1,5 @@
 <p align="center">
-  <img src=".github/assets/banner.svg" alt="proxmox-homelab-services - a Proxmox VE homelab as code" width="100%">
+  <img src=".github/assets/banner.svg" alt="proxmox-homelab-services - a Proxmox VE homelab as code: OPNsense with LAN and DMZ, Vault PKI, RADIUS, UniFi, mail and observability" width="100%">
 </p>
 
 <p align="center">
@@ -8,6 +8,21 @@
   <img src="https://img.shields.io/badge/go-1.27.4-00ADD8?logo=go&logoColor=white" alt="Go 1.27.4">
   <img src="https://img.shields.io/badge/opentofu-1.13.11-FFDA18?logo=opentofu&logoColor=black" alt="OpenTofu 1.13.11">
   <img src="https://img.shields.io/badge/ansible--core-2.22.0-1A1A1A?logo=ansible&logoColor=white" alt="ansible-core 2.22.0">
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/proxmox%20VE-9.3+-E57000?logo=proxmox&logoColor=white" alt="Proxmox VE 9.3+">
+  <img src="https://img.shields.io/badge/debian-13-A81D33?logo=debian&logoColor=white" alt="Debian 13">
+  <img src="https://img.shields.io/badge/opnsense-firewall-D94F00?logo=opnsense&logoColor=white" alt="OPNsense">
+  <img src="https://img.shields.io/badge/vault-2.2.2-FFEC6E?logo=vault&logoColor=black" alt="Vault 2.2.2">
+  <img src="https://img.shields.io/badge/postgresql-19-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 19">
+  <img src="https://img.shields.io/badge/opentelemetry-OTLP-425CC7?logo=opentelemetry&logoColor=white" alt="OpenTelemetry">
+  <img src="https://img.shields.io/badge/grafana-13.3.2-F46800?logo=grafana&logoColor=white" alt="Grafana 13.3.2">
+  <img src="https://img.shields.io/badge/kubernetes-1.37.3-326CE5?logo=kubernetes&logoColor=white" alt="Kubernetes 1.37.3">
+  <img src="https://img.shields.io/badge/docker-swarm-2496ED?logo=docker&logoColor=white" alt="Docker Swarm">
+  <img src="https://img.shields.io/badge/unifi-10.6.109-0559C9?logo=ubiquiti&logoColor=white" alt="UniFi 10.6.109">
+  <img src="https://img.shields.io/badge/github%20actions-CI%2FCD-2088FF?logo=githubactions&logoColor=white" alt="GitHub Actions">
+  <img src="https://img.shields.io/badge/gitlab%20ci-fallback-FC6D26?logo=gitlab&logoColor=white" alt="GitLab CI">
 </p>
 
 # proxmox-homelab-services
@@ -65,10 +80,13 @@ from environment secrets; the repository only holds examples (see
   packages, containerd, Helm and both charts pinned.
 - **Lab PKI with Vault**: a root and an intermediate CA in Vault (raft,
   single node, unseals itself); every guest trusts the root CA, and the
-  roles request 90-day server certificates for `<host>.home.arpa` and
-  renew them 30 days before expiry.
+  roles request 90-day server certificates for `<host>.home.arpa`; a
+  weekly workflow renews them 30 days before expiry, and Grafana mails
+  an alert if one gets within 21 days of expiry or a guest stops
+  reporting it.
 - **Network services**: FreeRADIUS (WPA-Enterprise via PEAP/TTLS with a
-  Vault certificate), the UniFi Network Application with MongoDB, and a
+  Vault certificate), the UniFi Network Application with MongoDB (also
+  with a Vault certificate), and a
   mail server in the DMZ (Postfix + Dovecot, one mailbox, optional
   smarthost).
 - **Proxmox metrics via OpenTelemetry**: the Proxmox VE 9.3 OpenTelemetry
@@ -77,6 +95,9 @@ from environment secrets; the repository only holds examples (see
   (fallback) run the same `pvelabctl`, tool versions and variable names.
 - **Release archives**: tagging `vX.Y.Z` builds `pvelabctl` for Linux,
   macOS and Windows (amd64, arm64) as `.tar.gz` / `.zip`.
+- **Backups**: a vzdump job (`pvelabctl pve backup-job`) for the guests
+  OpenTofu cannot recreate - the runner with the state database and its
+  daily dumps, and Vault with a daily Raft snapshot.
 - **Self-hosted state**: OpenTofu keeps the state in PostgreSQL 19 on the
   runner container (Unix socket, peer authentication, advisory locks),
   encrypted client-side with AES-GCM (`STATE_PASSPHRASE`); daily
@@ -261,10 +282,12 @@ pvelabctl pve ssh-key
    existing runner, idempotent). Choose a long random `STATE_PASSPHRASE`
    and keep a copy outside GitHub (password manager): without it the
    state cannot be decrypted.
-   The daily dumps (`/var/backups/tofu-state`) live in the same
-   container: back the runner container up off the host (vzdump to a NAS)
-   or copy the dumps elsewhere. Restore: `pg_restore -d tofu_state` as
-   user `postgres`, then a `plan` with the same passphrase.
+   The daily dumps (`/var/backups/tofu-state/tofu_state-<weekday>.dump`,
+   the last seven days) live in the same container: set `backup.storage` in `config/infrastructure.yml` to a
+   storage off this host (NFS/CIFS share or Proxmox Backup Server with
+   content "backup") and run `pvelabctl pve backup-job`. Restore:
+   `pg_restore -d tofu_state` as user `postgres`, then a `plan` with the
+   same passphrase.
 5. Check environment `production` (see [Configuration](#configuration)):
    `STATE_PASSPHRASE`, the three `PM_API_*` from step 1, `LXC_ROOT_PASSWORD`,
    `GRAFANA_ADMIN_PASSWORD`, `PORTAINER_ADMIN_PASSWORD`, `DESKTOP_PASSWORD`,
@@ -288,10 +311,12 @@ Every step is also a single command (`pvelabctl pve --help`):
 | `pve opnsense-eject` | API: empty the CD drive, delete the config ISO |
 | `pve runner-register [--url]` | API + SSH (`pct exec`): move the runner to another repository |
 | `pve runner-ca` | API + SSH (`pct exec`): trust the Proxmox root CA in the runner |
+| `pve backup-job` | API: vzdump job `pvelab` from `backup` in the declaration (runner, Vault) |
 | `pve teardown` | API |
 | `infra sync` | API |
 | `metrics register [--gateway]` | API token (CI) |
 | `tools install [--dev]` | – |
+| `guest vault init\|unseal\|snapshot\|issue\|token`, `guest cert check\|metrics`, `guest keystore check`, `guest wait-path` | on the guests (installed by Ansible, called by roles and systemd units) |
 
 Global flags: `--transport auto|api|ssh` (default `auto`: API, falls back
 to `pvesh` over SSH when the API is not usable), `--fingerprint` /
@@ -360,17 +385,20 @@ installation-specific appears in public logs). GitLab uses the same names as CI/
 |---|---|---|---|
 | `CI` (`ci.yml`) | push to `main`, pull requests | GitHub-hosted | `go`, `lint`, `test` |
 | `Deploy` (`deploy.yml`) | manual (`workflow_dispatch`) | self-hosted `proxmox-runner` | `deploy` |
+| `Renew certificates` (`renew-certs.yml`) | weekly (Mondays, 03:17 UTC), manual | self-hosted `proxmox-runner` | `renew` (only the certificate tasks, no secrets; inventory of the last `apply`) |
 | `Release` (`release.yml`) | tag `v*.*.*` | GitHub-hosted | `release` (pvelabctl archives for Linux/macOS/Windows + `SHA256SUMS`) |
 
 - `plan` - shows the changes, nothing is modified.
 - `apply` - plan + apply, Ansible, metric server registration.
 - `destroy` - removes all OpenTofu-managed VMs/LXCs.
 
-Runs are serialised (`concurrency: deploy-production`).
+Runs are serialised (`concurrency: deploy-production`), the renewal
+included. GitHub mails the repository owner when a scheduled run fails.
 
 ### GitLab CI (alternative)
 
-Same jobs in `.gitlab-ci.yml`. Deploy jobs run on the shell runner with
+Same jobs in `ci/gitlab-ci.yml` (set it under *Settings → CI/CD → General
+pipelines → CI/CD configuration file*). Deploy jobs run on the shell runner with
 tag `proxmox-runner` (`pvelabctl pve runner --ci gitlab`, mark it
 *protected*); the validate jobs need a second runner with tag
 `pvelab-validate` that has no access to the lab. Create the CI/CD
@@ -379,7 +407,9 @@ variables as *masked* and *protected* with environment scope
 never receive them: `validate:lint`,
 `validate:test` → `tofu:apply` → `ansible:deploy` on every push to
 `main`; `tofu:destroy` manually or via *Operate → Environments →
-production → Stop*.
+production → Stop*. Certificate renewal: a pipeline schedule on `main`
+(*Build → Pipeline schedules*, weekly, e.g. `17 3 * * 1`) with variable
+`PVELAB_TASK=renew-certs` runs only `pki:renew`.
 
 ## Operations
 
@@ -437,17 +467,37 @@ and the two Azure secrets.
   `homelab` / `RADIUS_USER_PASSWORD`. In UniFi: *Settings → Profiles →
   RADIUS* with `10.10.10.161`, then a WPA2/3-Enterprise network; clients
   verify the server certificate against the root CA.
-- **UniFi**: `https://10.10.10.162:8443` (own self-signed certificate);
+- **UniFi**: `https://10.10.10.162:8443` (Vault certificate, in the
+  keystore `/opt/unifi/config/data/keystore`);
   devices adopt via `http://10.10.10.162:8080/inform`. Changing a MongoDB
   password later: change it in MongoDB (`db.changeUserPassword`), in the
   secret and in `/opt/unifi/config/data/system.properties`, then rerun
   the deploy.
-- **Certificate renewal**: server certificates last 90 days and are
-  renewed by a deploy (`apply`) within their last 30 days - run one at
-  least every 60 days, or Vault TLS, Wi-Fi logins and mail TLS fail.
+- **Certificate renewal**: server certificates last 90 days. *Renew
+  certificates* (weekly) and every `apply` reissue those in their last
+  30 days and reload Vault, FreeRADIUS, UniFi, Postfix and Dovecot. Each
+  guest exports the expiry (`homelab_cert_not_after_seconds`, hourly).
+  Grafana (folder *Homelab*) mails `homelab@home.arpa`: *Lab certificate
+  expires soon* below 21 days (or without any data), *Lab certificate
+  metric missing* when a certificate guest has not reported for 3 hours.
+  Other notification policies of Grafana are not changed.
+- **Backups**: `pvelabctl pve backup-job` creates the vzdump job `pvelab`
+  (*Datacenter → Backup*) from `backup` in `config/infrastructure.yml`:
+  runner and Vault, daily, 7 daily and 4 weekly kept. Inside, the runner
+  keeps a state dump per weekday and Vault 14 daily Raft snapshots
+  (`/var/backups/vault`, written by `pvelabctl guest vault snapshot`). Restore Vault by restoring the container from
+  the vzdump backup: it contains the data, the snapshots and
+  `/root/vault-init.json` (unseal key, root token), so it unseals itself.
+  A Raft snapshot alone needs that same file: on the original Vault,
+  `vault operator raft snapshot restore` with its root token. On a newly
+  initialised Vault, unseal it and log in with its **new** root token,
+  run `vault operator raft snapshot restore -force`, then unseal with the
+  **original** key and put the original `vault-init.json` back for the
+  unseal service.
 - **Mail**: `homelab@home.arpa` / `MAIL_PASSWORD` on `10.10.20.160`,
   IMAPS 993 and submission 587 (STARTTLS, login required). Reachable from
-  LAN and DMZ; no WAN port forward.
+  LAN and DMZ; no WAN port forward. Grafana sends its alerts there
+  (submission, same login).
 - **Teardown**: *Deploy → destroy*, then `pvelabctl pve teardown` removes
   runner, OPNsense, templates, the bridges it created (comment contains
   `[pvelab]`; others are kept), IaC user/role, config ISO and the metric
@@ -500,7 +550,8 @@ and the two Azure secrets.
   `pvelabctl pve opnsense-eject` deletes it after the import.
 - Vault unseals itself from `/root/vault-init.json` on its container (one
   key share): convenient for a lab, but whoever gets root on vault-lxc or
-  its backup gets the CA keys. Production setups use auto-unseal with an
+  its backup (vzdump job `pvelab`) gets the CA keys - restrict access to
+  the backup storage. Production setups use auto-unseal with an
   external KMS and do not keep the root token. CA private keys never
   leave Vault; server keys are written 0640 for the service group only.
 - Downloads are pinned and checksum-verified (OpenTofu, tflint,
@@ -520,6 +571,13 @@ and the two Azure secrets.
 
 - **Go instead of Bash**: one static binary for Linux/macOS, typed config,
   unit tests, the same tool for local host preparation and CI.
+  The repository holds no shell or Python scripts: steps on the host and
+  in the runner container are single commands run from Go (`pct exec`,
+  every argument quoted), and the guests run `pvelabctl guest ...`
+  (copied there by Ansible) from roles and systemd units. Exceptions are
+  third-party: `installdependencies.sh`/`config.sh` of the GitHub runner,
+  and one-line `sh -c` calls that move a token from stdin into the
+  environment or write into the UniFi container as its user.
 - **API first, SSH fallback**: everything with a Proxmox API endpoint uses
   it; `pvesh` over SSH takes the same paths when the API is unreachable.
   Only reads switch transports automatically - a write with an unknown
@@ -566,15 +624,15 @@ and the two Azure secrets.
 - The mail server delivers for `home.arpa` only and is not reachable from
   WAN: public mail needs a real domain, MX/SPF/DKIM records and a
   publicly trusted certificate (ACME).
-- UniFi keeps its own self-signed certificate; MongoDB needs a CPU with
-  AVX. Changing the MongoDB passwords later needs a manual change in
-  MongoDB as well.
+- MongoDB (UniFi) needs a CPU with AVX. Changing the MongoDB passwords
+  later needs a manual change in MongoDB as well.
 - Headlamp (LAN only, plain HTTP) needs a short-lived service account
   token for every login; the token grants `cluster-admin`.
 
 ## Development
 
 ```bash
+export YAMLLINT_CONFIG_FILE="$PWD/lint/yamllint.yml"  # yamllint + ansible-lint
 export PATH="$(go -C go run ./cmd/pvelabctl tools install --dev | tr '\n' ':')$PATH"
 (cd go && golangci-lint run ./... && go test -race ./...)
 yamllint -s .
@@ -587,12 +645,13 @@ tofu -chdir=terraform init -backend=false && tofu -chdir=terraform validate
 
 | Path | Purpose |
 |---|---|
-| `go/` | `pvelabctl`: `cmd/pvelabctl`, `internal/{cli,config,pve,sshx,tools}` with tests |
+| `go/` | `pvelabctl`: `cmd/pvelabctl`, `internal/{cli,config,guest,pve,sshx,tools}` with tests; `internal/guest` holds the helpers Ansible installs on the guests (`pvelabctl guest ...`) |
 | `config/` | `infrastructure.yml`, `opnsense-config.xml`, `portainer-agent-stack.yml` |
 | `terraform/` | `versions.tf`, `providers.tf`, `variables.tf`, `locals.tf`, `containers.tf`, `vms.tf`, `inventory.tf`, `outputs.tf`, `tests/` (mocked providers) |
-| `ansible/` | `playbooks/site.yml`, `inventory/`, roles `base`, `grafana_repo`, `mimir`, `loki`, `alloy_gateway`, `alloy_agent`, `nginx`, `grafana` |
-| `.github/workflows/` | `ci.yml`, `deploy.yml`, `release.yml` |
-| `.gitlab-ci.yml` | GitLab CI fallback |
+| `ansible/` | `playbooks/site.yml`, `playbooks/renew-certs.yml`, `inventory/`, roles (`vault`, `pki_cert`, `pki_trust`, `freeradius`, `unifi`, `mail`, `mimir`, `loki`, `alloy_gateway`, `alloy_agent`, `grafana`, ...) |
+| `.github/workflows/` | `ci.yml`, `deploy.yml`, `renew-certs.yml`, `release.yml`, `migrate-state.yml` (one-time) |
+| `ci/gitlab-ci.yml` | GitLab CI fallback |
+| `lint/yamllint.yml` | yamllint configuration (also used by ansible-lint) |
 
 ## License
 

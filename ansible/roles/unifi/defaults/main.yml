@@ -6,3 +6,7 @@ unifi_mongo_image: mongo:9.0.8@sha256:f3ab7aaf2a3e69494655e418eb450569a0bb6a1a91
 unifi_dir: /opt/unifi
 unifi_timezone: Europe/Zurich
 unifi_https_port: 8443
+# Keystore of the application (linuxserver.io layout); the password is
+# fixed by UniFi, the file is only readable by root and the app user.
+unifi_keystore: "{{ unifi_dir }}/config/data/keystore"
+unifi_keystore_password: aircontrolenterprise

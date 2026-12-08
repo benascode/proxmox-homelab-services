@@ -85,6 +85,21 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+func TestValidateBackup(t *testing.T) {
+	ok := sample + "\nbackup:\n  storage: nas\n  schedule: \"02:30\"\n  keep_daily: 7\n  keep_weekly: 4\n  vmids: [10011]\n"
+	infra, err := Load(write(t, ok))
+	if err != nil {
+		t.Fatalf("valid backup rejected: %v", err)
+	}
+	if b := infra.Backup; b.Storage != "nas" || len(b.VMIDs) != 1 || b.KeepDaily != 7 {
+		t.Fatalf("backup parsed as %+v", b)
+	}
+	bad := sample + "\nbackup:\n  storage: nas\n  keep_daily: 0\n"
+	if _, err := Load(write(t, bad)); err == nil || !strings.Contains(err.Error(), "backup") {
+		t.Fatalf("expected backup errors, got %v", err)
+	}
+}
+
 func TestSyncKeepsComments(t *testing.T) {
 	p := write(t, sample)
 	infra, err := Load(p)

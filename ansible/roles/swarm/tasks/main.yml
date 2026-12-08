@@ -41,13 +41,14 @@
     path: /run/docker/netns/ingress_sbox
     timeout: 120
 
-- name: Install the ingress IP forwarding script
-  ansible.builtin.template:
-    src: ipforward.sh.j2
-    dest: /usr/local/bin/ipforward.sh
-    owner: root
-    group: root
-    mode: "0755"
+- name: Install pvelabctl (waits for the ingress namespace)
+  ansible.builtin.include_role:
+    name: pvelabctl
+
+- name: Remove the former IP forwarding script
+  ansible.builtin.file:
+    path: /usr/local/bin/ipforward.sh
+    state: absent
 
 - name: Install the ingress IP forwarding service
   ansible.builtin.template:

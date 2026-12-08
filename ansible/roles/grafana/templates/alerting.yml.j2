@@ -1,0 +1,102 @@
+# {{ ansible_managed }}
+# Alerts by mail to {{ grafana_alert_email }} (SMTP: the lab mail server).
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: homelab-mail
+    receivers:
+      - uid: homelab-mail
+        type: email
+        settings:
+          addresses: {{ grafana_alert_email }}
+          singleEmail: true
+
+groups:
+  - orgId: 1
+    name: certificates
+    folder: Homelab
+    interval: 1h
+    rules:
+      # Certificates are renewed 30 days before expiry (pki_cert, weekly
+      # workflow "Renew certificates"): below 21 days the renewal failed.
+      - uid: homelab-cert-expiry
+        title: Lab certificate expires soon
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 3600, to: 0}
+            datasourceUid: mimir
+            model:
+              refId: A
+              expr: min by (instance, path) (homelab_cert_not_after_seconds - time()) / 86400
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [{{ grafana_cert_alert_days }}]
+        # No data means the metric pipeline is broken: alert as well.
+        noDataState: Alerting
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+        # Routed to the lab mailbox only; other notification policies of
+        # the instance stay as they are.
+        notification_settings:
+          receiver: homelab-mail
+        annotations:
+{% raw %}
+          summary: >-
+            Certificate {{ $labels.path }} on {{ $labels.instance }} expires
+            in {{ printf "%.0f" $values.A.Value }} days
+{% endraw %}
+{% if grafana_cert_hosts | length > 0 %}
+
+      # The rule above cannot see a guest that stopped reporting while
+      # others still do: one series per expected guest without data, or
+      # whose metric file was not rewritten for 3 hours (Alloy keeps
+      # exporting the last content of a stale file).
+      - uid: homelab-cert-metric-missing
+        title: Lab certificate metric missing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 10800, to: 0}
+            datasourceUid: mimir
+            model:
+              refId: A
+              expr: >-
+                {% for host in grafana_cert_hosts %}absent_over_time(homelab_cert_not_after_seconds{instance="{{ host }}"}[3h]) or {% endfor %}(time() - max by (instance) (node_textfile_mtime_seconds{file=~".*homelab_certs\\.prom"}) > 10800)
+
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+        notification_settings:
+          receiver: homelab-mail
+        annotations:
+{% raw %}
+          summary: >-
+            {{ $labels.instance }} has not reported a current certificate
+            expiry for 3 hours (Alloy agent or cert-expiry-metrics.timer)
+{% endraw %}
+{% endif %}

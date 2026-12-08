@@ -1,13 +1,10 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"fmt"
 	"strings"
-
-	"github.com/benascode/proxmox-homelab-services/go/internal/sshx"
 )
 
 // PostgreSQL for the OpenTofu state on the runner container.
@@ -28,83 +25,57 @@ const (
 //go:embed files/pgdg.asc
 var pgdgKey []byte
 
-// stateDBScript installs PostgreSQL from apt.postgresql.org (deb822,
-// key only for this repository), keeps it on the Unix socket, creates the
-// state database and a daily pg_dump. Idempotent.
-const stateDBScript = `set -e
-export DEBIAN_FRONTEND=noninteractive
-apt-get install -y -q --no-install-recommends gpg >/dev/null
-fp=$(gpg --show-keys --with-colons /etc/apt/keyrings/pgdg.asc | awk -F: '$1 == "fpr" {print $10; exit}')
-[ "$fp" = "@FPR@" ] || { echo "unexpected PGDG key fingerprint $fp" >&2; exit 1; }
-printf '%s\n' 'Types: deb' 'URIs: https://apt.postgresql.org/pub/repos/apt' 'Suites: trixie-pgdg' 'Components: main' 'Signed-By: /etc/apt/keyrings/pgdg.asc' > /etc/apt/sources.list.d/pgdg.sources
-apt-get update -q >/dev/null
-apt-get install -y -q --no-install-recommends postgresql-@PG@ >/dev/null
-
-# The connection string and all tools below use the default port: the
-# cluster must own it (Debian picks another one if 5432 is taken).
-port=$(pg_conftool -s @PG@ main show port)
-[ "$port" = 5432 ] || { echo "cluster @PG@/main uses port $port, expected 5432" >&2; exit 1; }
-export PGCLUSTER=@PG@/main
-
-# Unix socket only: the runner is the only client. Restart only if the
-# running server still listens on TCP.
-pg_conftool @PG@ main set listen_addresses ''
-systemctl enable --now postgresql@@PG@-main >/dev/null
-listen=$(runuser -u postgres -- psql -X -tAc 'SHOW listen_addresses')
-if [ -n "$listen" ]; then
-  systemctl restart postgresql@@PG@-main
-fi
-
-psql_su() { runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -tAq -c "$1"; }
-[ "$(psql_su "SELECT 1 FROM pg_roles WHERE rolname = '@ROLE@'")" = 1 ] || psql_su "CREATE ROLE @ROLE@ NOLOGIN"
-[ "$(psql_su "SELECT 1 FROM pg_database WHERE datname = '@DB@'")" = 1 ] || runuser -u postgres -- createdb -O @ROLE@ @DB@
-psql_su "REVOKE ALL ON DATABASE @DB@ FROM PUBLIC"
-# Every CI user logs in by peer authentication (OS user = role, no
-# password) and acts as @ROLE@, so all objects belong to one role.
-for u in runner gitlab-runner; do
-  id "$u" >/dev/null 2>&1 || continue
-  [ "$(psql_su "SELECT 1 FROM pg_roles WHERE rolname = '$u'")" = 1 ] || psql_su "CREATE ROLE \"$u\" LOGIN"
-  psql_su "GRANT @ROLE@ TO \"$u\""
-  psql_su "ALTER ROLE \"$u\" SET role = '@ROLE@'"
-  # Check the login the CI jobs use (peer auth, role switch).
-  who=$(runuser -u "$u" -- env -u PGCLUSTER psql -X -tA -h /var/run/postgresql -p 5432 -d @DB@ -c 'SELECT current_user || chr(32) || system_user')
-  [ "$who" = "@ROLE@ peer:$u" ] || { echo "peer login as $u failed: $who" >&2; exit 1; }
-  echo "state access for $u"
-done
-
-# Daily dump (the state is encrypted by OpenTofu), 14 days kept.
-install -d -m 0700 -o postgres -g postgres /var/backups/tofu-state
-cat > /etc/systemd/system/tofu-state-backup.service <<'UNIT'
-[Unit]
-Description=Dump the OpenTofu state database
+// stateDumpService dumps the state database (the state is encrypted by
+// OpenTofu) into one file per weekday (instance %i), so the container
+// keeps the last seven days without a script; the vzdump backups of the
+// container ("pvelabctl pve backup-job") keep older ones.
+const stateDumpService = `[Unit]
+Description=Dump the OpenTofu state database (%i)
 
 [Service]
 Type=oneshot
 User=postgres
 UMask=0077
-Environment=PGCLUSTER=@PG@/main
-ExecStart=/bin/sh -c 'pg_dump -Fc -f /var/backups/tofu-state/@DB@-$(date +%%F).dump @DB@ && find /var/backups/tofu-state -name "*.dump" -mtime +14 -delete'
-UNIT
-cat > /etc/systemd/system/tofu-state-backup.timer <<'UNIT'
-[Unit]
-Description=Daily dump of the OpenTofu state database
+Environment=PGCLUSTER=` + pgMajor + `/main
+# Dated dumps of the former daily unit expire after 14 days.
+ExecStartPre=/usr/bin/find ` + stateDumpDir + ` -name ` + stateDB + `-????-??-??.dump -mtime +14 -delete
+ExecStart=/usr/bin/pg_dump -Fc -f ` + stateDumpDir + `/` + stateDB + `-%i.dump.new ` + stateDB + `
+ExecStartPost=/usr/bin/mv -f ` + stateDumpDir + `/` + stateDB + `-%i.dump.new ` + stateDumpDir + `/` + stateDB + `-%i.dump
+`
+
+// stateDumpDays are the instances of the dump service, one timer each.
+var stateDumpDays = []string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}
+
+func stateDumpTimer(day string) string {
+	return `[Unit]
+Description=Weekly dump of the OpenTofu state database on ` + day + `
 
 [Timer]
-OnCalendar=daily
+OnCalendar=` + day + ` *-*-* 02:00
 RandomizedDelaySec=1h
 Persistent=true
+Unit=tofu-state-backup@` + day + `.service
 
 [Install]
 WantedBy=timers.target
-UNIT
-systemctl daemon-reload
-systemctl enable --now tofu-state-backup.timer >/dev/null
-echo "PostgreSQL $(runuser -u postgres -- psql -X -tAc 'SHOW server_version') ready, database @DB@"
-echo "dumps stay in this container: copy /var/backups/tofu-state off it (vzdump/NAS)"
 `
+}
 
-func renderStateDBScript() string {
-	return strings.NewReplacer("@PG@", pgMajor, "@DB@", stateDB, "@ROLE@", stateRole, "@FPR@", pgdgFingerprint).Replace(stateDBScript)
+const (
+	stateDumpDir = "/var/backups/tofu-state"
+	pgdgKeyFile  = "/etc/apt/keyrings/pgdg.asc"
+	pgdgSources  = "Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: trixie-pgdg\nComponents: main\nSigned-By: " + pgdgKeyFile + "\n"
+)
+
+// gpgFingerprint returns the fingerprint of the first key in the output
+// of "gpg --show-keys --with-colons".
+func gpgFingerprint(colons string) string {
+	for _, l := range strings.Split(colons, "\n") {
+		if f := strings.Split(l, ":"); len(f) > 9 && f[0] == "fpr" {
+			return f[9]
+		}
+	}
+	return ""
 }
 
 // StateConnString is PG_CONN_STR for the pg backend on the runner.
@@ -124,21 +95,150 @@ func (a *app) runStateDB(ctx context.Context) error {
 	return a.ensureStateDB(ctx, s, r.VMID)
 }
 
-// ensureStateDB sets up PostgreSQL in the runner container.
+// ensureStateDB installs PostgreSQL from apt.postgresql.org (deb822, key
+// only for this repository) in the runner container, keeps it on the Unix
+// socket, creates the state database and a daily dump. Idempotent.
 func (a *app) ensureStateDB(ctx context.Context, s *session, vmid int) error {
 	a.step("PostgreSQL %s for the OpenTofu state in container %d", pgMajor, vmid)
-	c, err := s.SSH(ctx)
+	c := s.ctr(vmid, "DEBIAN_FRONTEND=noninteractive")
+	if err := c.quiet(ctx, "install", "-d", "-m", "0755", "/etc/apt/keyrings"); err != nil {
+		return err
+	}
+	if err := c.writeFile(ctx, pgdgKeyFile, pgdgKey, 0o644); err != nil {
+		return fmt.Errorf("PGDG key: %w", err)
+	}
+	if err := c.quiet(ctx, "apt-get", "install", "-y", "-q", "--no-install-recommends", "gpg"); err != nil {
+		return err
+	}
+	colons, err := c.output(ctx, "gpg", "--show-keys", "--with-colons", pgdgKeyFile)
 	if err != nil {
 		return err
 	}
-	pct := "pct exec " + itoa(vmid) + " -- "
-	if _, err := c.Run(ctx, pct+"bash -c "+sshx.Quote("set -e; install -d -m 0755 /etc/apt/keyrings; cat > /etc/apt/keyrings/pgdg.asc"),
-		bytes.NewReader(pgdgKey), nil); err != nil {
-		return fmt.Errorf("PGDG key: %w", err)
+	if fp := gpgFingerprint(colons); fp != pgdgFingerprint {
+		return fmt.Errorf("unexpected PGDG key fingerprint %q", fp)
 	}
-	if _, err := c.Run(ctx, pct+"bash -s", strings.NewReader(renderStateDBScript()), &prefixWriter{w: a.out}); err != nil {
-		return fmt.Errorf("state database: %w", err)
+	if err := c.writeFile(ctx, "/etc/apt/sources.list.d/pgdg.sources", []byte(pgdgSources), 0o644); err != nil {
+		return err
 	}
-	a.ok("state database ready; CI jobs use PG_CONN_STR=%s", StateConnString)
+	if err := c.quiet(ctx, "apt-get", "update", "-q"); err != nil {
+		return err
+	}
+	if err := c.quiet(ctx, "apt-get", "install", "-y", "-q", "--no-install-recommends", "postgresql-"+pgMajor); err != nil {
+		return err
+	}
+
+	// The connection string and all tools below use the default port: the
+	// cluster must own it (Debian picks another one if 5432 is taken).
+	if port, err := c.output(ctx, "pg_conftool", "-s", pgMajor, "main", "show", "port"); err != nil {
+		return err
+	} else if port != "5432" {
+		return fmt.Errorf("cluster %s/main uses port %s, expected 5432", pgMajor, port)
+	}
+	pg := s.ctr(vmid, "PGCLUSTER="+pgMajor+"/main")
+	unit := "postgresql@" + pgMajor + "-main"
+	// Unix socket only: the runner is the only client. Restart only if the
+	// running server still listens on TCP.
+	if err := pg.quiet(ctx, "pg_conftool", pgMajor, "main", "set", "listen_addresses", ""); err != nil {
+		return err
+	}
+	if err := pg.quiet(ctx, "systemctl", "enable", "--now", unit); err != nil {
+		return err
+	}
+	psql := func(sql string) (string, error) {
+		return pg.output(ctx, "runuser", "-u", "postgres", "--", "psql", "-X", "-v", "ON_ERROR_STOP=1", "-tAq", "-c", sql)
+	}
+	if listen, err := psql("SHOW listen_addresses"); err != nil {
+		return err
+	} else if listen != "" {
+		if err := pg.quiet(ctx, "systemctl", "restart", unit); err != nil {
+			return err
+		}
+	}
+	ensure := func(check, create string) error {
+		if got, err := psql(check); err != nil || got == "1" {
+			return err
+		}
+		_, err := psql(create)
+		return err
+	}
+	if err := ensure("SELECT 1 FROM pg_roles WHERE rolname = '"+stateRole+"'", "CREATE ROLE "+stateRole+" NOLOGIN"); err != nil {
+		return err
+	}
+	if got, err := psql("SELECT 1 FROM pg_database WHERE datname = '" + stateDB + "'"); err != nil {
+		return err
+	} else if got != "1" {
+		if err := pg.quiet(ctx, "runuser", "-u", "postgres", "--", "createdb", "-O", stateRole, stateDB); err != nil {
+			return err
+		}
+	}
+	if _, err := psql("REVOKE ALL ON DATABASE " + stateDB + " FROM PUBLIC"); err != nil {
+		return err
+	}
+	// Every CI user logs in by peer authentication (OS user = role, no
+	// password) and acts as the state role, so all objects belong to it.
+	for _, u := range []string{"runner", "gitlab-runner"} {
+		if ok, err := c.test(ctx, "id", u); err != nil {
+			return err
+		} else if !ok {
+			continue
+		}
+		if err := ensure("SELECT 1 FROM pg_roles WHERE rolname = '"+u+"'", `CREATE ROLE "`+u+`" LOGIN`); err != nil {
+			return err
+		}
+		for _, sql := range []string{`GRANT ` + stateRole + ` TO "` + u + `"`, `ALTER ROLE "` + u + `" SET role = '` + stateRole + `'`} {
+			if _, err := psql(sql); err != nil {
+				return err
+			}
+		}
+		// Check the login the CI jobs use (peer auth, role switch).
+		who, err := s.ctr(vmid).output(ctx, "runuser", "-u", u, "--", "psql", "-X", "-tA", "-h", "/var/run/postgresql", "-p", "5432",
+			"-d", stateDB, "-c", "SELECT current_user || chr(32) || system_user")
+		if err != nil {
+			return err
+		}
+		if who != stateRole+" peer:"+u {
+			return fmt.Errorf("peer login as %s failed: %s", u, who)
+		}
+		a.info("state access for %s", u)
+	}
+
+	if err := c.quiet(ctx, "install", "-d", "-m", "0700", "-o", "postgres", "-g", "postgres", stateDumpDir); err != nil {
+		return err
+	}
+	// Replaces the former single daily unit (dated dumps).
+	if ok, err := c.test(ctx, "test", "-e", "/etc/systemd/system/tofu-state-backup.timer"); err != nil {
+		return err
+	} else if ok {
+		if err := c.quiet(ctx, "systemctl", "disable", "--now", "tofu-state-backup.timer"); err != nil {
+			return err
+		}
+		if err := c.quiet(ctx, "rm", "-f", "/etc/systemd/system/tofu-state-backup.timer", "/etc/systemd/system/tofu-state-backup.service"); err != nil {
+			return err
+		}
+	}
+	units := map[string]string{"tofu-state-backup@.service": stateDumpService}
+	timers := []string{}
+	for _, d := range stateDumpDays {
+		name := "tofu-state-backup-" + d + ".timer"
+		units[name] = stateDumpTimer(d)
+		timers = append(timers, name)
+	}
+	for name, content := range units {
+		if err := c.writeFile(ctx, "/etc/systemd/system/"+name, []byte(content), 0o644); err != nil {
+			return err
+		}
+	}
+	if err := c.quiet(ctx, "systemctl", "daemon-reload"); err != nil {
+		return err
+	}
+	if err := c.quiet(ctx, append([]string{"systemctl", "enable", "--now"}, timers...)...); err != nil {
+		return err
+	}
+	version, err := psql("SHOW server_version")
+	if err != nil {
+		return err
+	}
+	a.ok("PostgreSQL %s ready, database %s; CI jobs use PG_CONN_STR=%s", version, stateDB, StateConnString)
+	a.info("daily dumps %s/%s-<weekday>.dump stay in this container: back the container up (pvelabctl pve backup-job)", stateDumpDir, stateDB)
 	return nil
 }

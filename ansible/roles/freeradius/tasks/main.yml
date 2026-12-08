@@ -38,12 +38,11 @@
     selection: hold
   loop: "{{ freeradius_packages }}"
 
+# The restart it queues runs with the other handlers below, after the
+# configuration check: the stock EAP config points to files the package
+# lacks.
 - name: Issue the server certificate
-  ansible.builtin.include_role:
-    name: pki_cert
-  vars:
-    pki_cert_dir: "{{ freeradius_dir }}/certs/homelab"
-    pki_cert_group: freerad
+  ansible.builtin.include_tasks: cert.yml
 
 # Only the TLS file settings of the stock EAP module change. The patterns
 # are anchored on the indentation: default_eap_type also appears (deeper
@@ -84,15 +83,6 @@
 - name: Check the configuration
   ansible.builtin.command: freeradius -XC
   changed_when: false
-
-# Queued only now: the stock EAP config points to files the package
-# lacks. The handler restarts once, whatever triggered it.
-- name: Queue a restart for a new certificate
-  ansible.builtin.debug:
-    msg: new server certificate
-  changed_when: true
-  when: pki_cert_issued is defined and pki_cert_issued is changed
-  notify: Restart FreeRADIUS
 
 - name: Enable and start FreeRADIUS
   ansible.builtin.systemd_service:

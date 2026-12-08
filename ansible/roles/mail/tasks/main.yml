@@ -3,8 +3,10 @@
   ansible.builtin.assert:
     that:
       - mail_password | length >= 12
-      - mail_password is not search('[\r\n]')
-    fail_msg: MAIL_PASSWORD must have 12 characters or more and a single line
+      # No control characters (line breaks, tabs): the password also goes
+      # into Grafana's systemd environment file.
+      - mail_password is not search('[\x00-\x1f\x7f]')
+    fail_msg: MAIL_PASSWORD must have 12 characters or more and no control characters
     quiet: true
   no_log: true
 
@@ -51,21 +53,9 @@
     shell: /usr/sbin/nologin
     system: true
 
-- name: Issue the server certificate
-  ansible.builtin.include_role:
-    name: pki_cert
-  vars:
-    pki_cert_dir: "{{ mail_cert_dir }}"
-    pki_cert_alt_names: ["mail.{{ mail_domain }}"]
-    pki_cert_group: dovecot
-
 # Applied with the other changes when the handlers run below.
-- name: Queue a reload for a new certificate
-  ansible.builtin.debug:
-    msg: new server certificate
-  changed_when: true
-  when: pki_cert_issued is defined and pki_cert_issued is changed
-  notify: [Reload Postfix, Restart Dovecot]
+- name: Issue the server certificate
+  ansible.builtin.include_tasks: cert.yml
 
 # Hashed on the runner: the plaintext never leaves it. Deterministic salt
 # per host, so the hash only changes with the password.
@@ -79,9 +69,13 @@
   changed_when: false
   no_log: true
 
+# passwd-file format user:password:uid:gid:gecos:home:shell: Dovecot 2.4
+# treats a line without the userdb columns as an unknown user (LMTP
+# rejects the mail), even with uid/gid/home set under "fields".
 - name: Deploy the Dovecot users
   ansible.builtin.copy:
-    content: "{{ mail_user }}@{{ mail_domain }}:{SHA512-CRYPT}{{ mail_password_hash.stdout }}\n"
+    content: "{{ mail_user }}@{{ mail_domain }}:{SHA512-CRYPT}{{ mail_password_hash.stdout }}:vmail:vmail::\
+      {{ mail_vmail_dir }}/{{ mail_domain }}/{{ mail_user }}::\n"
     dest: /etc/dovecot/users
     owner: root
     group: dovecot
@@ -160,3 +154,10 @@
     stdin: "{{ mail_password }}"
   changed_when: false
   no_log: true
+
+# The userdb lookup LMTP does for every delivery (login alone does not
+# prove it).
+- name: Check the mailbox for delivery
+  ansible.builtin.command:
+    cmd: doveadm user {{ mail_user }}@{{ mail_domain }}
+  changed_when: false

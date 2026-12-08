@@ -14,8 +14,6 @@ import (
 	"github.com/benascode/proxmox-homelab-services/go/internal/config"
 	"github.com/benascode/proxmox-homelab-services/go/internal/pve"
 	"github.com/spf13/cobra"
-
-	"github.com/benascode/proxmox-homelab-services/go/internal/sshx"
 )
 
 const (
@@ -116,37 +114,48 @@ func (a *app) runOPNsense(ctx context.Context) error {
 	a.ok("Nano image: %s", imageURL)
 
 	// No API for decompressing a .bz2 disk image or building an ISO: SSH.
-	c, err := s.SSH(ctx)
+	h := s.onHost()
+	isoPath, err := h.output(ctx, "pvesm", "path", infra.Proxmox.FileStorage+":iso/"+opnsenseISO)
 	if err != nil {
 		return err
 	}
-	isoDir, err := s.output(ctx, "dirname \"$(pvesm path "+sshx.Quote(infra.Proxmox.FileStorage+":iso/"+opnsenseISO)+")\"")
+	// Private work directory (mktemp: new, root-only), removed afterwards.
+	work, err := h.output(ctx, "mktemp", "-d", opnsenseWorkDir+".XXXXXX")
 	if err != nil {
 		return err
 	}
-	work := opnsenseWorkDir
-	defer func() {
-		_, _ = c.Run(context.WithoutCancel(ctx), "rm -rf "+sshx.Quote(work), nil, nil)
-	}()
-	if _, err := c.Run(ctx, "rm -rf "+sshx.Quote(work)+" && mkdir -p "+sshx.Quote(work+"/build/conf"), nil, nil); err != nil {
+	bg := context.WithoutCancel(ctx)
+	defer func() { _ = h.quiet(bg, "rm", "-rf", work) }()
+	if err := h.quiet(ctx, "mkdir", "-p", work+"/build/conf"); err != nil {
 		return err
 	}
-	if err := c.Upload(ctx, work+"/build/conf/config.xml", cfgXML, 0o600); err != nil {
+	if err := h.writeFile(ctx, work+"/build/conf/config.xml", cfgXML, 0o600); err != nil {
 		return err
 	}
 	a.step("Building config ISO and unpacking the image (SSH)")
-	// The ISO holds the root password hash and the WebGUI key: root-only,
-	// and removed again if a later step fails.
-	if err := s.run(ctx, fmt.Sprintf(`set -e
-umask 077
-trap 'rc=$?; [ $rc -eq 0 ] || rm -f %[2]s' EXIT
-cd %[1]s
-genisoimage -quiet -V CONFIG -r -J -o %[2]s build/
-curl -fsSL --retry 3 -o nano.img.bz2 %[3]s
-bunzip2 -f nano.img.bz2
-test -s nano.img`, sshx.Quote(work), sshx.Quote(isoDir+"/"+opnsenseISO), sshx.Quote(imageURL))); err != nil {
-		return err
+	// The ISO holds the root password hash and the WebGUI key: root-only
+	// (created 0600 before genisoimage writes it), and removed again if a
+	// later step fails.
+	isoDone := false
+	defer func() {
+		if !isoDone {
+			_ = h.quiet(bg, "rm", "-f", isoPath)
+		}
+	}()
+	img := work + "/nano.img"
+	for _, argv := range [][]string{
+		{"install", "-m", "0600", "/dev/null", isoPath},
+		{"genisoimage", "-quiet", "-V", "CONFIG", "-r", "-J", "-o", isoPath, work + "/build/"},
+		{"chmod", "0600", isoPath},
+		{"curl", "-fsSL", "--retry", "3", "-o", img + ".bz2", imageURL},
+		{"bunzip2", "-f", img + ".bz2"},
+		{"test", "-s", img},
+	} {
+		if err := h.run(ctx, argv...); err != nil {
+			return err
+		}
 	}
+	isoDone = true
 
 	storage := infra.Proxmox.VMStorage
 	params := map[string][]string{

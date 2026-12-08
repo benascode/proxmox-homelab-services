@@ -14,6 +14,9 @@
 #              pvelab-validate (shell or docker, Go installed) that has
 #              no access to the lab. CI/CD variables: masked,
 #              protected, environment scope "production".
+#              GitLab reads this file from ci/gitlab-ci.yml: set it under
+#              Settings -> CI/CD -> General pipelines -> CI/CD
+#              configuration file.
 ################################################################################
 
 variables:
@@ -24,7 +27,10 @@ variables:
   TF_PLUGIN_CACHE_DIR: ${CI_BUILDS_DIR}/.tofu-plugin-cache
   # State backend on the runner: Unix socket, peer authentication.
   PG_CONN_STR: postgres:///tofu_state?host=/var/run/postgresql&sslmode=disable
+  # Static build: Ansible also copies it to the guests ("pvelabctl guest").
   PVELABCTL: ${CI_PROJECT_DIR}/.pvelabctl
+  # yamllint and ansible-lint read their shared configuration from lint/.
+  YAMLLINT_CONFIG_FILE: ${CI_PROJECT_DIR}/lint/yamllint.yml
   # CI/CD variables (masked): STATE_PASSPHRASE, PM_API_URL, PM_API_TOKEN_ID,
   # PM_API_TOKEN_SECRET, LXC_ROOT_PASSWORD, GRAFANA_ADMIN_PASSWORD,
   # PORTAINER_ADMIN_PASSWORD, DESKTOP_PASSWORD, RADIUS_SECRET,
@@ -44,7 +50,7 @@ default:
   before_script:
     - mkdir -p "$TF_PLUGIN_CACHE_DIR"
     # Separate assignment so a failing installer fails the job.
-    - go -C go build -trimpath -o "$PVELABCTL" ./cmd/pvelabctl
+    - CGO_ENABLED=0 go -C go build -trimpath -o "$PVELABCTL" ./cmd/pvelabctl
     - TOOLS_PATH="$("$PVELABCTL" tools install --dir "$TOOLS_DIR" $TOOLS_ARGS)"
     - export PATH="$(printf '%s' "$TOOLS_PATH" | tr '\n' ':'):$PATH"
     - export TF_VAR_ansible_ssh_key_file="$HOME/.ssh/ansible_id_ed25519"
@@ -55,10 +61,19 @@ stages:
   - deploy
   - destroy
 
+# The renewal schedule runs only pki:renew; other schedules keep the
+# normal jobs.
+.not-scheduled: &not-scheduled
+  if: $CI_PIPELINE_SOURCE == "schedule" && $PVELAB_TASK == "renew-certs"
+  when: never
+
 # --- validate ----------------------------------------------------------------
 validate:lint:
   stage: validate
   tags: [pvelab-validate] # never the production runner
+  rules:
+    - *not-scheduled
+    - when: on_success
   variables:
     TOOLS_ARGS: --dev
     TF_VAR_state_passphrase: not-a-secret-passphrase
@@ -70,11 +85,14 @@ validate:lint:
     - tofu -chdir=terraform validate
     - (cd terraform && tflint --init && tflint -f compact)
     - (cd ansible && ansible-lint)
-    - (cd ansible && ansible-playbook --syntax-check -i localhost, playbooks/site.yml)
+    - (cd ansible && ansible-playbook --syntax-check -i localhost, playbooks/site.yml playbooks/renew-certs.yml)
 
 validate:test:
   stage: validate
   tags: [pvelab-validate] # never the production runner
+  rules:
+    - *not-scheduled
+    - when: on_success
   variables:
     TOOLS_ARGS: --dev
     TF_VAR_state_passphrase: not-a-secret-passphrase
@@ -96,12 +114,16 @@ tofu:apply:
     on_stop: tofu:destroy
     action: start
   rules:
+    - *not-scheduled
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   script:
     - export TF_VAR_pve_node="${PVE_NODE:-}"
     - tofu -chdir=terraform init -lockfile=readonly
     - tofu -chdir=terraform plan -out=tfplan
     - tofu -chdir=terraform apply -parallelism=1 tfplan
+    # Kept for the scheduled certificate renewal (pki:renew), right after
+    # the apply: addresses may have changed even if a later job fails.
+    - install -D -m 0600 ansible/inventory/hosts.yml "$HOME/.cache/pvelab/hosts.yml"
   after_script:
     - rm -f terraform/tfplan
   artifacts:
@@ -120,6 +142,7 @@ ansible:deploy:
     - job: tofu:apply
       artifacts: true
   rules:
+    - *not-scheduled
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   script:
     - (cd ansible && ansible-playbook -i inventory/hosts.yml playbooks/site.yml)
@@ -134,8 +157,24 @@ tofu:destroy:
     name: production
     action: stop
   rules:
+    - *not-scheduled
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       when: manual
   script:
     - tofu -chdir=terraform init -lockfile=readonly
     - tofu -chdir=terraform destroy -auto-approve
+    - rm -f "$HOME/.cache/pvelab/hosts.yml"
+
+# --- certificate renewal (scheduled) ----------------------------------------
+# Pipeline schedule on main, weekly, with variable PVELAB_TASK=renew-certs.
+# Same as the GitHub workflow "Renew certificates": needs no secrets, uses
+# the inventory of the last deploy.
+pki:renew:
+  stage: deploy
+  resource_group: production
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $PVELAB_TASK == "renew-certs" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - test -s "$HOME/.cache/pvelab/hosts.yml" || { echo "inventory missing - deploy first"; exit 1; }
+    - cp "$HOME/.cache/pvelab/hosts.yml" ansible/inventory/hosts.yml
+    - (cd ansible && ansible-playbook -i inventory/hosts.yml playbooks/renew-certs.yml)

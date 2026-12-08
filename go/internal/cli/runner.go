@@ -4,12 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
-
-	"github.com/benascode/proxmox-homelab-services/go/internal/sshx"
 )
 
 // Pinned runner and toolchain releases (checksums from the release pages).
@@ -83,7 +82,7 @@ func (a *app) runRunner(ctx context.Context, ciSystem, ciURL string) error {
 	if err != nil {
 		return err
 	}
-	keys, err := s.output(ctx, `grep ' iac$' ~/.ssh/authorized_keys || true`)
+	keys, err := s.iacKeys(ctx)
 	if err != nil {
 		return err
 	}
@@ -118,13 +117,14 @@ func (a *app) runRunner(ctx context.Context, ciSystem, ciURL string) error {
 	}
 	a.ok("container created and started")
 
-	// Everything inside the container needs pct exec (no API): SSH.
-	pct := func(script string) error {
-		return s.run(ctx, "pct exec "+itoa(r.VMID)+" -- bash -c "+sshx.Quote("set -e\n"+script))
-	}
+	// Everything inside the container needs pct exec (no API): SSH, one
+	// command at a time.
+	ct := s.ctr(r.VMID, "DEBIAN_FRONTEND=noninteractive")
 	a.step("Waiting for the network in the container")
 	for i := 0; ; i++ {
-		if err := pct("getent hosts deb.debian.org >/dev/null"); err == nil {
+		// getent exits 2 while the name does not resolve.
+		err := ct.quiet(ctx, "getent", "hosts", "deb.debian.org")
+		if err == nil {
 			break
 		} else if i == 30 {
 			return fmt.Errorf("container has no network: %w", err)
@@ -133,68 +133,109 @@ func (a *app) runRunner(ctx context.Context, ciSystem, ciURL string) error {
 	}
 
 	a.step("Installing base packages and Go %s", goVersion)
-	if err := pct(`export DEBIAN_FRONTEND=noninteractive
-apt-get update -q && apt-get upgrade -y -q
-apt-get install -y -q --no-install-recommends ca-certificates curl git python3 python3-venv openssh-client sudo locales
-echo 'en_US.UTF-8 UTF-8' > /etc/locale.gen && locale-gen en_US.UTF-8 && update-locale LANG=en_US.UTF-8
-TGZ=go` + goVersion + `.linux-amd64.tar.gz
-curl -fsSL --retry 3 -o /tmp/$TGZ https://go.dev/dl/$TGZ
-echo '` + goSHA256 + `  /tmp/'$TGZ | sha256sum -c --quiet -
-rm -rf /usr/local/go && tar -xzf /tmp/$TGZ -C /usr/local && rm -f /tmp/$TGZ
-ln -sf /usr/local/go/bin/go /usr/local/bin/go && ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt`); err != nil {
+	for _, argv := range [][]string{
+		{"apt-get", "update", "-q"},
+		{"apt-get", "upgrade", "-y", "-q"},
+		{"apt-get", "install", "-y", "-q", "--no-install-recommends", "ca-certificates", "curl", "git", "python3", "python3-venv", "openssh-client", "sudo", "locales"},
+	} {
+		if err := ct.run(ctx, argv...); err != nil {
+			return err
+		}
+	}
+	if err := ct.writeFile(ctx, "/etc/locale.gen", []byte("en_US.UTF-8 UTF-8\n"), 0o644); err != nil {
 		return err
+	}
+	goTGZ := "/tmp/go" + goVersion + ".linux-amd64.tar.gz"
+	if err := fetchVerified(ctx, ct, "https://go.dev/dl/"+path.Base(goTGZ), goSHA256, goTGZ); err != nil {
+		return err
+	}
+	for _, argv := range [][]string{
+		{"locale-gen", "en_US.UTF-8"},
+		{"update-locale", "LANG=en_US.UTF-8"},
+		{"rm", "-rf", "/usr/local/go"},
+		{"tar", "-xzf", goTGZ, "-C", "/usr/local"},
+		{"rm", "-f", goTGZ},
+		{"ln", "-sf", "/usr/local/go/bin/go", "/usr/local/bin/go"},
+		{"ln", "-sf", "/usr/local/go/bin/gofmt", "/usr/local/bin/gofmt"},
+	} {
+		if err := ct.quiet(ctx, argv...); err != nil {
+			return err
+		}
 	}
 
-	c, err := s.SSH(ctx)
-	if err != nil {
-		return err
-	}
 	var user string
 	if ciSystem == "github" {
 		user = "runner"
 		a.step("Installing GitHub Actions runner %s", ghRunnerVersion)
-		if err := pct(`id runner >/dev/null 2>&1 || useradd -m -s /bin/bash runner
-cd /home/runner
-TGZ=actions-runner-linux-x64-` + ghRunnerVersion + `.tar.gz
-curl -fsSL --retry 3 -o $TGZ https://github.com/actions/runner/releases/download/v` + ghRunnerVersion + `/$TGZ
-echo '` + ghRunnerSHA256 + `  '$TGZ | sha256sum -c --quiet -
-mkdir -p actions-runner && tar -xzf $TGZ -C actions-runner && rm -f $TGZ
-chown -R runner:runner actions-runner
-./actions-runner/bin/installdependencies.sh >/dev/null`); err != nil {
+		if ok, err := ct.test(ctx, "id", "runner"); err != nil {
+			return err
+		} else if !ok {
+			if err := ct.quiet(ctx, "useradd", "-m", "-s", "/bin/bash", "runner"); err != nil {
+				return err
+			}
+		}
+		tgz := "/home/runner/actions-runner-linux-x64-" + ghRunnerVersion + ".tar.gz"
+		if err := fetchVerified(ctx, ct, "https://github.com/actions/runner/releases/download/v"+ghRunnerVersion+"/"+path.Base(tgz), ghRunnerSHA256, tgz); err != nil {
 			return err
 		}
-		// The token goes through stdin, never onto a command line.
-		cfg := "pct exec " + itoa(r.VMID) + " -- su - runner -c " + sshx.Quote(
-			`cd actions-runner && ACTIONS_RUNNER_INPUT_TOKEN="$(cat)" ./config.sh --unattended --replace --url `+sshx.Quote(ciURL)+
-				` --name `+sshx.Quote(r.Hostname)+" --labels proxmox-runner --work _work")
-		if _, err := c.Run(ctx, cfg, strings.NewReader(token), &prefixWriter{w: a.out}); err != nil {
+		for _, argv := range [][]string{
+			{"mkdir", "-p", ghRunnerDir},
+			{"tar", "-xzf", tgz, "-C", ghRunnerDir},
+			{"rm", "-f", tgz},
+			{"chown", "-R", "runner:runner", ghRunnerDir},
+			// Vendor script of the runner release: apt packages it needs.
+			{ghRunnerDir + "/bin/installdependencies.sh"},
+		} {
+			if err := ct.quiet(ctx, argv...); err != nil {
+				return err
+			}
+		}
+		if err := configureGHRunner(ctx, ct, token, ciURL, r.Hostname); err != nil {
 			return err
 		}
-		if err := pct(ghRunnerUnitScript); err != nil {
+		if err := installGHRunnerUnit(ctx, ct); err != nil {
 			return err
 		}
 	} else {
 		user = "gitlab-runner"
 		a.step("Installing GitLab Runner from the official repository")
-		if err := pct(`mkdir -p /etc/apt/keyrings
-curl -fsSL -o /etc/apt/keyrings/gitlab-runner.asc https://packages.gitlab.com/runner/gitlab-runner/gpgkey
-printf '%s\n' 'Types: deb' 'URIs: https://packages.gitlab.com/runner/gitlab-runner/debian/' 'Suites: trixie' 'Components: main' 'Signed-By: /etc/apt/keyrings/gitlab-runner.asc' > /etc/apt/sources.list.d/gitlab-runner.sources
-apt-get update -q && apt-get install -y -q gitlab-runner`); err != nil {
+		if err := ct.quiet(ctx, "install", "-d", "-m", "0755", "/etc/apt/keyrings"); err != nil {
 			return err
 		}
-		reg := "pct exec " + itoa(r.VMID) + " -- bash -c " + sshx.Quote(
-			`CI_SERVER_TOKEN="$(cat)" gitlab-runner register --non-interactive --url `+sshx.Quote(ciURL)+
-				` --executor shell && gitlab-runner restart`)
-		if _, err := c.Run(ctx, reg, strings.NewReader(token), &prefixWriter{w: a.out}); err != nil {
+		if err := ct.quiet(ctx, "curl", "-fsSL", "--retry", "3", "-o", "/etc/apt/keyrings/gitlab-runner.asc",
+			"https://packages.gitlab.com/runner/gitlab-runner/gpgkey"); err != nil {
+			return err
+		}
+		if err := ct.writeFile(ctx, "/etc/apt/sources.list.d/gitlab-runner.sources", []byte(gitlabRunnerSources), 0o644); err != nil {
+			return err
+		}
+		if err := ct.run(ctx, "apt-get", "update", "-q"); err != nil {
+			return err
+		}
+		if err := ct.run(ctx, "apt-get", "install", "-y", "-q", "gitlab-runner"); err != nil {
+			return err
+		}
+		if err := ct.withSecret(ctx, token, "CI_SERVER_TOKEN", "/",
+			"gitlab-runner", "register", "--non-interactive", "--url", ciURL, "--executor", "shell"); err != nil {
+			return err
+		}
+		if err := ct.run(ctx, "gitlab-runner", "restart"); err != nil {
 			return err
 		}
 	}
 
 	a.step("Generating the Ansible SSH key for %s", user)
-	if err := s.run(ctx, "pct exec "+itoa(r.VMID)+" -- su - "+user+" -c "+sshx.Quote(
-		"mkdir -p ~/.ssh && chmod 700 ~/.ssh && "+
-			"{ [ -f ~/.ssh/ansible_id_ed25519 ] || ssh-keygen -q -t ed25519 -N '' -C ansible -f ~/.ssh/ansible_id_ed25519; }")); err != nil {
+	sshDir := "/home/" + user + "/.ssh"
+	key := sshDir + "/ansible_id_ed25519"
+	if err := ct.quiet(ctx, "runuser", "-u", user, "--", "install", "-d", "-m", "0700", sshDir); err != nil {
 		return err
+	}
+	if ok, err := ct.test(ctx, "test", "-f", key); err != nil {
+		return err
+	} else if !ok {
+		if err := ct.quiet(ctx, "runuser", "-u", user, "--", "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "ansible", "-f", key); err != nil {
+			return err
+		}
 	}
 	if err := a.ensureRunnerCA(ctx, s, r.VMID); err != nil {
 		return err
@@ -264,64 +305,74 @@ func (a *app) runRunnerRegister(ctx context.Context, repoURL string) error {
 	if err != nil {
 		return err
 	}
-	pct := func(script string) error {
-		return s.run(ctx, "pct exec "+itoa(r.VMID)+" -- bash -c "+sshx.Quote("set -e\n"+script))
-	}
+	ct := s.ctr(r.VMID)
 	a.step("Removing the current registration in container %d", r.VMID)
 	// The old repository keeps an offline entry; remove it there in
 	// Settings > Actions > Runners.
-	if err := pct(`cd /home/runner/actions-runner
-test -x ./config.sh || { echo "no GitHub runner in this container" >&2; exit 1; }
-# Only root-owned units are touched: nothing in the runner-writable
-# directory runs as root.
-# A listener that does not stop must not keep running next to the new one.
-if [ -e /etc/systemd/system/github-runner.service ]; then systemctl disable --now github-runner.service; fi
-for u in /etc/systemd/system/actions.runner.*.service; do
-  [ -e "$u" ] || continue
-  systemctl disable --now "$(basename "$u")"
-  rm -f "$u"
-done
-rm -f .service .runner .credentials .credentials_rsaparams .runner_migrated .credentials_migrated`); err != nil {
+	if ok, err := ct.test(ctx, "test", "-x", ghRunnerDir+"/config.sh"); err != nil {
 		return err
+	} else if !ok {
+		return fmt.Errorf("no GitHub runner in container %d", r.VMID)
 	}
-	a.step("Registering for %s", repoURL)
-	c, err := s.SSH(ctx)
+	// Only root-owned units are touched: nothing in the runner-writable
+	// directory runs as root. A listener that does not stop must not keep
+	// running next to the new one.
+	if ok, err := ct.test(ctx, "test", "-e", ghRunnerUnitFile); err != nil {
+		return err
+	} else if ok {
+		if err := ct.quiet(ctx, "systemctl", "disable", "--now", path.Base(ghRunnerUnitFile)); err != nil {
+			return err
+		}
+	}
+	units, err := ct.output(ctx, "find", "/etc/systemd/system", "-maxdepth", "1", "-name", "actions.runner.*.service", "-printf", "%f\\n")
 	if err != nil {
 		return err
 	}
-	cfg := "pct exec " + itoa(r.VMID) + " -- su - runner -c " + sshx.Quote(
-		`cd actions-runner && ACTIONS_RUNNER_INPUT_TOKEN="$(cat)" ./config.sh --unattended --replace --url `+sshx.Quote(repoURL)+
-			` --name `+sshx.Quote(r.Hostname)+" --labels proxmox-runner --work _work")
-	if _, err := c.Run(ctx, cfg, strings.NewReader(token), &prefixWriter{w: a.out}); err != nil {
+	for _, u := range strings.Fields(units) {
+		if err := ct.quiet(ctx, "systemctl", "disable", "--now", u); err != nil {
+			return err
+		}
+		if err := ct.quiet(ctx, "rm", "-f", "/etc/systemd/system/"+u); err != nil {
+			return err
+		}
+	}
+	rm := []string{"rm", "-f"}
+	for _, f := range []string{".service", ".runner", ".credentials", ".credentials_rsaparams", ".runner_migrated", ".credentials_migrated"} {
+		rm = append(rm, ghRunnerDir+"/"+f)
+	}
+	if err := ct.quiet(ctx, rm...); err != nil {
+		return err
+	}
+	a.step("Registering for %s", repoURL)
+	if err := configureGHRunner(ctx, ct, token, repoURL, r.Hostname); err != nil {
 		return err
 	}
 	if err := a.ensureRunnerCA(ctx, s, r.VMID); err != nil {
 		return err
 	}
-	if err := pct(ghRunnerUnitScript); err != nil {
+	if err := installGHRunnerUnit(ctx, ct); err != nil {
 		return err
 	}
 	a.ok("runner %s registered for %s; remove the offline entry in the old repository", r.Hostname, repoURL)
 	return nil
 }
 
-// ghRunnerUnitScript installs the runner service as a root-owned unit
-// instead of svc.sh, which lives in the runner-writable directory and
-// would run as root.
-const ghRunnerUnitScript = `cd /home/runner/actions-runner
-# Same launcher copy svc.sh would make; done as runner, so root never
-# reads files from the runner-writable tree.
-[ -f runsvc.sh ] || runuser -u runner -- cp bin/runsvc.sh runsvc.sh
-cat > /etc/systemd/system/github-runner.service <<'UNIT'
-[Unit]
+const (
+	ghRunnerDir      = "/home/runner/actions-runner"
+	ghRunnerUnitFile = "/etc/systemd/system/github-runner.service"
+)
+
+// ghRunnerUnit runs the runner as a root-owned unit instead of svc.sh,
+// which lives in the runner-writable directory and would run as root.
+const ghRunnerUnit = `[Unit]
 Description=GitHub Actions runner
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 User=runner
-WorkingDirectory=/home/runner/actions-runner
-ExecStart=/home/runner/actions-runner/runsvc.sh
+WorkingDirectory=` + ghRunnerDir + `
+ExecStart=` + ghRunnerDir + `/runsvc.sh
 KillMode=process
 KillSignal=SIGTERM
 TimeoutStopSec=5min
@@ -329,9 +380,53 @@ Restart=always
 
 [Install]
 WantedBy=multi-user.target
-UNIT
-systemctl daemon-reload
-systemctl enable --now github-runner.service`
+`
+
+const gitlabRunnerSources = "Types: deb\nURIs: https://packages.gitlab.com/runner/gitlab-runner/debian/\nSuites: trixie\nComponents: main\nSigned-By: /etc/apt/keyrings/gitlab-runner.asc\n"
+
+// configureGHRunner registers the runner as user runner; the token goes
+// through stdin, never onto a command line.
+func configureGHRunner(ctx context.Context, ct ctr, token, repoURL, name string) error {
+	return ct.withSecret(ctx, token, "ACTIONS_RUNNER_INPUT_TOKEN", ghRunnerDir,
+		"runuser", "-u", "runner", "--", "./config.sh", "--unattended", "--replace",
+		"--url", repoURL, "--name", name, "--labels", "proxmox-runner", "--work", "_work")
+}
+
+func installGHRunnerUnit(ctx context.Context, ct ctr) error {
+	// Same launcher copy svc.sh would make; done as runner, so root never
+	// reads files from the runner-writable tree.
+	if ok, err := ct.test(ctx, "test", "-f", ghRunnerDir+"/runsvc.sh"); err != nil {
+		return err
+	} else if !ok {
+		if err := ct.quiet(ctx, "runuser", "-u", "runner", "--", "cp", ghRunnerDir+"/bin/runsvc.sh", ghRunnerDir+"/runsvc.sh"); err != nil {
+			return err
+		}
+	}
+	if err := ct.writeFile(ctx, ghRunnerUnitFile, []byte(ghRunnerUnit), 0o644); err != nil {
+		return err
+	}
+	if err := ct.quiet(ctx, "systemctl", "daemon-reload"); err != nil {
+		return err
+	}
+	return ct.quiet(ctx, "systemctl", "enable", "--now", path.Base(ghRunnerUnitFile))
+}
+
+// fetchVerified downloads url to dest in the container and checks its
+// SHA-256; a mismatching file is removed.
+func fetchVerified(ctx context.Context, ct ctr, url, sha256, dest string) error {
+	if err := ct.quiet(ctx, "curl", "-fsSL", "--retry", "3", "-o", dest, url); err != nil {
+		return err
+	}
+	out, err := ct.output(ctx, "sha256sum", dest)
+	if err != nil {
+		return err
+	}
+	if f := strings.Fields(out); len(f) == 0 || f[0] != sha256 {
+		_ = ct.quiet(ctx, "rm", "-f", dest)
+		return fmt.Errorf("%s: SHA-256 mismatch", path.Base(dest))
+	}
+	return nil
+}
 
 // pveRootCA is the CA that signs the API certificate of every Proxmox VE
 // node of the cluster.
@@ -355,21 +450,19 @@ func (a *app) runRunnerCA(ctx context.Context) error {
 // container, so OpenTofu verifies the API certificate.
 func (a *app) ensureRunnerCA(ctx context.Context, s *session, vmid int) error {
 	a.step("Trusting the Proxmox root CA in container %d", vmid)
-	ca, err := s.output(ctx, "cat "+pveRootCA)
+	ca, err := s.onHost().output(ctx, "cat", pveRootCA)
 	if err != nil {
 		return err
 	}
 	if !strings.Contains(ca, "BEGIN CERTIFICATE") {
 		return fmt.Errorf("%s is not a PEM certificate", pveRootCA)
 	}
-	c, err := s.SSH(ctx)
-	if err != nil {
-		return err
-	}
-	cmd := "pct exec " + itoa(vmid) + " -- bash -c " + sshx.Quote(
-		"set -e; cat > /usr/local/share/ca-certificates/pve-root-ca.crt; update-ca-certificates >/dev/null")
-	if _, err := c.Run(ctx, cmd, strings.NewReader(strings.TrimSpace(ca)+"\n"), nil); err != nil {
+	ct := s.ctr(vmid)
+	if err := ct.writeFile(ctx, "/usr/local/share/ca-certificates/pve-root-ca.crt", []byte(strings.TrimSpace(ca)+"\n"), 0o644); err != nil {
 		return fmt.Errorf("install the Proxmox root CA: %w", err)
+	}
+	if err := ct.quiet(ctx, "update-ca-certificates"); err != nil {
+		return err
 	}
 	a.ok("Proxmox root CA trusted; the API URL must use a name or address of the node certificate")
 	return nil
