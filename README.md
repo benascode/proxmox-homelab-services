@@ -5,9 +5,9 @@
 <p align="center">
   <a href="https://github.com/benascode/proxmox-homelab-services/actions/workflows/ci.yml"><img src="https://github.com/benascode/proxmox-homelab-services/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/go-1.27.4-00add8" alt="Go 1.27.4">
-  <img src="https://img.shields.io/badge/opentofu-1.13.11-ffda18" alt="OpenTofu 1.13.11">
-  <img src="https://img.shields.io/badge/ansible--core-2.22.0-1a1a1a" alt="ansible-core 2.22.0">
+  <img src="https://img.shields.io/badge/go-1.27.4-00ADD8?logo=go&logoColor=white" alt="Go 1.27.4">
+  <img src="https://img.shields.io/badge/opentofu-1.13.11-FFDA18?logo=opentofu&logoColor=black" alt="OpenTofu 1.13.11">
+  <img src="https://img.shields.io/badge/ansible--core-2.22.0-1A1A1A?logo=ansible&logoColor=white" alt="ansible-core 2.22.0">
 </p>
 
 # proxmox-homelab-services
