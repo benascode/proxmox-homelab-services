@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -76,7 +78,7 @@ func TestCommandTree(t *testing.T) {
 	for _, path := range [][]string{
 		{"pve", "user"}, {"pve", "bridges"}, {"pve", "vm-template"}, {"pve", "lxc-template"},
 		{"pve", "opnsense"}, {"pve", "opnsense-eject"}, {"pve", "state-db"}, {"pve", "backup-job"}, {"pve", "runner-register"}, {"pve", "runner-ca"}, {"pve", "runner"}, {"pve", "teardown"}, {"pve", "setup"}, {"pve", "ssh-key"},
-		{"infra", "sync"}, {"metrics", "register"}, {"tools", "install"},
+		{"infra", "sync"}, {"metrics", "register"}, {"ci", "mask-nodes"}, {"tools", "install"},
 	} {
 		if c, _, err := root.Find(path); err != nil || c.Name() != path[len(path)-1] {
 			t.Errorf("command %v missing", path)
@@ -190,5 +192,31 @@ func TestBackupJobNeedsStorage(t *testing.T) {
 	root.SetErr(io.Discard)
 	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "backup.storage") {
 		t.Fatalf("want backup.storage error, got %v", err)
+	}
+}
+
+func TestCIMaskNodes(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api2/json/nodes" || r.Header.Get("Authorization") != "PVEAPIToken=u@pve!t=s" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"node":"pve-a"},{"node":"pve-b"}]}`))
+	}))
+	defer srv.Close()
+	sum := sha256.Sum256(srv.Certificate().Raw)
+	t.Setenv("PM_API_URL", srv.URL+"/api2/json")
+	t.Setenv("PM_API_TOKEN_ID", "u@pve!t")
+	t.Setenv("PM_API_TOKEN_SECRET", "s")
+	t.Setenv("PVE_FINGERPRINT", hex.EncodeToString(sum[:]))
+	var out bytes.Buffer
+	a := &app{out: &out, errOut: io.Discard}
+	root := a.rootCommand()
+	root.SetArgs([]string{"ci", "mask-nodes"})
+	if err := root.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := out.String(), "::add-mask::pve-a\n::add-mask::pve-b\n"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }

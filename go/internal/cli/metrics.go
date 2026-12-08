@@ -38,17 +38,10 @@ Uses the API token from PM_API_URL, PM_API_TOKEN_ID and PM_API_TOKEN_SECRET
 				return err
 			}
 			ip, _, _ := strings.Cut(addr, "/")
-
-			apiURL, id, secret := os.Getenv("PM_API_URL"), os.Getenv("PM_API_TOKEN_ID"), os.Getenv("PM_API_TOKEN_SECRET")
-			if apiURL == "" || id == "" || secret == "" {
-				return fmt.Errorf("PM_API_URL, PM_API_TOKEN_ID and PM_API_TOKEN_SECRET must be set")
-			}
-			https, err := pve.NewHTTPS(apiURL, pve.HTTPSOptions{Fingerprint: a.opts.fingerprint, VerifyChain: true})
+			client, err := a.tokenClient()
 			if err != nil {
 				return err
 			}
-			https.UseToken(id, secret)
-			client := pve.NewClient(https, nil, a.errOut)
 
 			a.step("Registering metric server %s -> http://%s:%d/v1/metrics", metricServerID, ip, port)
 			if err := client.RegisterOTelMetricServer(cmd.Context(), pve.MetricServer{
@@ -64,6 +57,56 @@ Uses the API token from PM_API_URL, PM_API_TOKEN_ID and PM_API_TOKEN_SECRET
 	register.Flags().IntVar(&port, "port", 4318, "OTLP/HTTP port of the gateway")
 	cmd.AddCommand(register)
 	return cmd
+}
+
+// ciCommand holds helpers for the CI pipelines.
+func (a *app) ciCommand() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "ci",
+		Short: "Helpers for the CI pipelines",
+	}
+	cmd.AddCommand(&cobra.Command{
+		Use:   "mask-nodes",
+		Short: "Print GitHub Actions mask commands for the Proxmox node names",
+		Long: `Prints "::add-mask::<node>" for every node of the host, so public
+workflow logs (OpenTofu plans show node_name) do not reveal the host name.
+
+Uses the API token from PM_API_URL, PM_API_TOKEN_ID and PM_API_TOKEN_SECRET.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			client, err := a.tokenClient()
+			if err != nil {
+				return err
+			}
+			nodes, err := client.Nodes(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if len(nodes) == 0 || slices.Contains(nodes, "") {
+				return fmt.Errorf("the API returned no usable node names")
+			}
+			for _, n := range nodes {
+				fmt.Fprintf(a.out, "::add-mask::%s\n", n)
+			}
+			return nil
+		},
+	})
+	return cmd
+}
+
+// tokenClient returns an API client authenticated with the CI token from
+// PM_API_URL, PM_API_TOKEN_ID and PM_API_TOKEN_SECRET.
+func (a *app) tokenClient() (*pve.Client, error) {
+	apiURL, id, secret := os.Getenv("PM_API_URL"), os.Getenv("PM_API_TOKEN_ID"), os.Getenv("PM_API_TOKEN_SECRET")
+	if apiURL == "" || id == "" || secret == "" {
+		return nil, fmt.Errorf("PM_API_URL, PM_API_TOKEN_ID and PM_API_TOKEN_SECRET must be set")
+	}
+	https, err := pve.NewHTTPS(apiURL, pve.HTTPSOptions{Fingerprint: a.opts.fingerprint, VerifyChain: true})
+	if err != nil {
+		return nil, err
+	}
+	https.UseToken(id, secret)
+	return pve.NewClient(https, nil, a.errOut), nil
 }
 
 // gatewayAddress returns the address of the guest (container or VM) with
