@@ -315,6 +315,7 @@ Every step is also a single command (`pvelabctl pve --help`):
 | `pve teardown` | API |
 | `infra sync` | API |
 | `metrics register [--gateway]` | API token (CI) |
+| `ci mask-nodes` | API token (CI) |
 | `tools install [--dev]` | – |
 | `guest vault init\|unseal\|snapshot\|issue\|token`, `guest cert check\|metrics`, `guest keystore check`, `guest wait-path` | on the guests (installed by Ansible, called by roles and systemd units) |
 
@@ -325,7 +326,7 @@ to `pvesh` over SSH when the API is not usable), `--fingerprint` /
 Non-interactive use: `PVE_PASSWORD`, `PVE_SSH_PASSWORD`, `RUNNER_TOKEN`.
 
 **Another Proxmox host**: `--host` overrides `proxmox.host`; the node is
-taken from `--node` / `PVE_NODE` (Deploy: input `pve_node`), else the only node of the
+taken from `--node` / `PVE_NODE` (Deploy: secret `PVE_NODE`), else the only node of the
 host. Everything else (bridges, VMIDs, storage names `local`/`local-lvm`)
 is the same lab. The WAN side of OPNsense (address, prefix, gateway) and
 its root password come from the secrets `OPNSENSE_WAN_ADDRESS`,
@@ -340,7 +341,6 @@ generates a new self-signed web GUI certificate.
 | Input | Values | Default |
 |---|---|---|
 | `action` | `plan`, `apply`, `destroy` | – (required) |
-| `pve_node` | node name, only needed if the host has several nodes (GitLab: variable `PVE_NODE` when running the pipeline) | empty = the only node of the host |
 
 ### Required (environment `production`)
 
@@ -358,12 +358,14 @@ generates a new self-signed web GUI certificate.
 | `UNIFI_MONGO_ROOT_PASSWORD` | yes | MongoDB root password (same rules); only read on the first start |
 | `MAIL_PASSWORD` | yes | Password of the mailbox `homelab@home.arpa` (12+ characters) |
 | `MAIL_RELAYHOST`, `MAIL_RELAY_USER`, `MAIL_RELAY_PASSWORD` | no | Smarthost for outgoing mail, e.g. `[smtp.example.com]:587` with login; empty = direct delivery |
+| `PVE_NODE` | secret | Optional: node name, only needed if the host has several nodes (empty = the only node). A secret, not a run input, so it stays out of the public logs (GitLab: variable `PVE_NODE`) |
 | `DESKTOP_PASSWORD` | yes | RDP password of user `desktop` on debian-vm (at least 12 characters, no sudo, no SSH); reachable from WAN, so use a long random password |
 | `PORTAINER_ADMIN_PASSWORD` | yes | Portainer CE admin password (user `admin`, at least 12 characters); becomes the Docker secret `portainer_admin_password`, used on Portainer's first start |
 
 All values are environment secrets (none are variables, so nothing
-installation-specific appears in public logs). GitLab uses the same names as CI/CD variables
-(masked). `GRAFANA_ADMIN_PASSWORD`, `PORTAINER_ADMIN_PASSWORD` and
+installation-specific appears in public logs); Deploy also masks the
+Proxmox node names (`pvelabctl ci mask-nodes`), which OpenTofu plans
+show. GitLab uses the same names as CI/CD variables (masked). `GRAFANA_ADMIN_PASSWORD`, `PORTAINER_ADMIN_PASSWORD` and
 `DESKTOP_PASSWORD` are only checked for `apply`.
 
 ### In the repository

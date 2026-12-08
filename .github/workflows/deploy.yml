@@ -14,11 +14,6 @@ on:
         type: choice
         required: true
         options: [plan, apply, destroy]
-      pve_node:
-        description: Proxmox node name (empty = the only node of the host)
-        type: string
-        required: false
-        default: ""
 
 permissions:
   contents: read
@@ -48,9 +43,10 @@ jobs:
       PM_API_TOKEN_SECRET: ${{ secrets.PM_API_TOKEN_SECRET }}
       # Optional: pins the API certificate for pvelabctl (SHA-256).
       PVE_FINGERPRINT: ${{ secrets.PVE_FINGERPRINT }}
-      # Optional run input: node name (empty = the only node of the host).
-      PVE_NODE: ${{ inputs.pve_node }}
-      TF_VAR_pve_node: ${{ inputs.pve_node }}
+      # Optional: node name (empty = the only node of the host). A secret,
+      # not a run input: inputs appear unmasked in the public logs.
+      PVE_NODE: ${{ secrets.PVE_NODE }}
+      TF_VAR_pve_node: ${{ secrets.PVE_NODE }}
       TF_VAR_pm_api_token_secret: ${{ secrets.PM_API_TOKEN_SECRET }}
       TF_VAR_lxc_root_password: ${{ secrets.LXC_ROOT_PASSWORD }}
     steps:
@@ -58,6 +54,10 @@ jobs:
         run: |
           echo "::add-mask::$PM_API_URL"
           echo "::add-mask::$PM_API_TOKEN_ID"
+          # The host alone, as error messages print it without the URL.
+          host="${PM_API_URL#*://}"
+          host="${host%%[:/]*}"
+          if [ -n "$host" ]; then echo "::add-mask::$host"; fi
       - name: Check configuration
         env:
           ACTION: ${{ inputs.action }}
@@ -105,6 +105,9 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: go -C go build -trimpath -o "$RUNNER_TEMP/pvelabctl" ./cmd/pvelabctl
+      # The logs are public: OpenTofu plans show the node name.
+      - name: Mask the node names
+        run: '"$RUNNER_TEMP/pvelabctl" ci mask-nodes'
       - name: Install pinned tools
         # Cached in the runner user's home - checkout cleans the workspace.
         run: '"$RUNNER_TEMP/pvelabctl" tools install --dir "$HOME/.cache/pvelab-tools" >> "$GITHUB_PATH"'
