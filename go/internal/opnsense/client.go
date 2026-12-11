@@ -314,8 +314,15 @@ func (c *Client) InstallWebGUICert(ctx context.Context, b Bundle, root *x509.Cer
 	if err := res.err(path); err != nil {
 		return err
 	}
-	// Deferred by OPNsense (a few seconds), so the response still arrives.
-	return c.call(ctx, http.MethodPost, "/api/core/service/restart/webgui", map[string]string{}, nil)
+	// The restart can drop the connection before OPNsense answers (seen
+	// as EOF). Only an HTTP error is fatal here: the caller verifies that
+	// the new certificate is served (see webgui-cert-install).
+	err = c.call(ctx, http.MethodPost, "/api/core/service/restart/webgui", map[string]string{}, nil)
+	var apiErr *apiError
+	if err != nil && !errors.As(err, &apiErr) {
+		return nil
+	}
+	return err
 }
 
 // checkBundle verifies the bundle before anything changes on the firewall:

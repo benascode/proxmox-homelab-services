@@ -59,5 +59,14 @@
         OPNSENSE_API_SECRET: "{{ opnsense_cert_api_secret }}"
       delegate_to: localhost
       become: false
+      register: opnsense_cert_install
       changed_when: true
+      failed_when: false
       no_log: true
+
+    # no_log hides the whole result (stdin holds the private key); the
+    # error line of pvelabctl holds no secrets.
+    - name: Report a failed installation
+      ansible.builtin.fail:
+        msg: "{{ opnsense_cert_install.stderr_lines | default([]) | last | default('webgui-cert-install failed') }}"
+      when: opnsense_cert_install.rc != 0
