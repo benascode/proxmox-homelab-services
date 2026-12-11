@@ -29,7 +29,20 @@ func (a *app) guestCommand() *cobra.Command {
 		},
 	}
 	wait.Flags().DurationVar(&timeout, "timeout", 2*time.Minute, "give up after this time")
-	cmd.AddCommand(a.guestVaultCommand(), a.guestCertCommand(), a.guestKeystoreCommand(), wait)
+	var rd guest.Redirect
+	redirect := &cobra.Command{
+		Use:   "redirect",
+		Short: "Redirect plain HTTP to the HTTPS port of the web UI (systemd service)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return rd.Serve(cmd.Context())
+		},
+	}
+	redirect.Flags().StringVar(&rd.Listen, "listen", ":80", "address to listen on")
+	redirect.Flags().IntVar(&rd.Port, "port", 443, "HTTPS port of the web UI")
+	redirect.Flags().StringSliceVar(&rd.Names, "name", nil, "host name or address of the UI (repeatable; the first is used for unknown hosts)")
+	_ = redirect.MarkFlagRequired("name")
+	cmd.AddCommand(a.guestVaultCommand(), a.guestCertCommand(), a.guestKeystoreCommand(), wait, redirect)
 	return cmd
 }
 
@@ -167,6 +180,27 @@ func (a *app) guestCertCommand() *cobra.Command {
 		_ = check.MarkFlagRequired(n)
 	}
 
+	var addr, servedCert string
+	served := &cobra.Command{
+		Use:   "served",
+		Short: "Exit 0 if the TLS server at --addr presents the leaf of --cert (restart the service otherwise)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ok, err := guest.ServedMatches(cmd.Context(), addr, servedCert)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return fmt.Errorf("%s serves another certificate than %s", addr, servedCert)
+			}
+			return nil
+		},
+	}
+	served.Flags().StringVar(&addr, "addr", "", "host:port of the TLS server")
+	served.Flags().StringVar(&servedCert, "cert", "", "certificate chain, leaf first (PEM)")
+	_ = served.MarkFlagRequired("addr")
+	_ = served.MarkFlagRequired("cert")
+
 	var list, dir string
 	metrics := &cobra.Command{
 		Use:   "metrics",
@@ -182,7 +216,7 @@ func (a *app) guestCertCommand() *cobra.Command {
 	}
 	metrics.Flags().StringVar(&list, "list", "/etc/ssl/homelab-certs.list", "file with one certificate path per line")
 	metrics.Flags().StringVar(&dir, "dir", "/var/lib/node-textfile", "textfile collector directory")
-	cmd.AddCommand(check, metrics)
+	cmd.AddCommand(check, served, metrics)
 	return cmd
 }
 

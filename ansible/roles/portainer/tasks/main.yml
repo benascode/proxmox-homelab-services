@@ -43,13 +43,29 @@
   when: "'portainer_admin_password' not in portainer_secrets.stdout_lines"
   changed_when: true
 
+# Server certificate for the web interface (bind-mounted into Portainer).
+# Whether Portainer serves it is checked after the stack deploy below.
+- name: Issue the server certificate
+  ansible.builtin.include_tasks: cert.yml
+  vars:
+    portainer_cert_check_served: false
+
+# The certificate exists on this node only: the stack pins Portainer here.
+- name: Read the swarm node ID
+  ansible.builtin.command: docker info --format '{{ "{{" }} .Swarm.NodeID {{ "}}" }}'
+  register: portainer_node_id
+  changed_when: false
+
 # Always reconciled (idempotent): repairs services removed by hand.
 - name: Deploy the Portainer stack
   ansible.builtin.command: >-
     docker stack deploy --detach=true
     -c {{ portainer_dir }}/portainer-agent-stack.yml {{ portainer_stack_name }}
+  environment:
+    PORTAINER_NODE_ID: "{{ portainer_node_id.stdout }}"
+    PORTAINER_CERT_DIR: "{{ portainer_cert_dir }}"
   register: portainer_deploy
-  changed_when: "'Creating' in portainer_deploy.stdout"
+  changed_when: "'Creating' in portainer_deploy.stdout or 'Updating' in portainer_deploy.stdout"
 
 - name: Wait until the server and one agent per node run
   ansible.builtin.command: >-
@@ -65,11 +81,15 @@
   retries: 60
   delay: 5
 
-# Checked from the runner: proves that LAN clients reach the UI.
+- name: Make Portainer serve the certificate
+  ansible.builtin.include_tasks: served.yml
+
+# Checked from the runner against the lab root CA: proves that LAN
+# clients reach the UI and that it serves the lab certificate.
 - name: Wait for the Portainer web interface
   ansible.builtin.uri:
     url: "https://{{ ansible_host }}:{{ portainer_https_port }}/api/system/status"
-    validate_certs: false
+    ca_path: "{{ pki_root_ca_local }}"
   delegate_to: localhost
   register: portainer_status
   until: portainer_status.status == 200
@@ -80,10 +100,17 @@
 - name: Check that the Portainer admin exists
   ansible.builtin.uri:
     url: "https://{{ ansible_host }}:{{ portainer_https_port }}/api/users/admin/check"
-    validate_certs: false
+    ca_path: "{{ pki_root_ca_local }}"
     status_code: [204]
   delegate_to: localhost
   register: portainer_admin
   until: portainer_admin.status == 204
   retries: 12
   delay: 5
+
+# http://<name>.{{ pki_domain }} in a browser lands on the HTTPS port.
+- name: Redirect HTTP to the HTTPS port of the web interface
+  ansible.builtin.include_role:
+    name: https_redirect
+  vars:
+    https_redirect_port: "{{ portainer_https_port }}"

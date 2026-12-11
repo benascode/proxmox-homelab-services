@@ -1,13 +1,14 @@
 ---
-- name: Check the mailbox password
+- name: Check the mailbox and PostfixAdmin passwords
   ansible.builtin.assert:
     that:
-      - mail_password | length >= 12
-      # No control characters (line breaks, tabs): the password also goes
-      # into Grafana's systemd environment file.
-      - mail_password is not search('[\x00-\x1f\x7f]')
-    fail_msg: MAIL_PASSWORD must have 12 characters or more and no control characters
+      - item | length >= 12
+      # No control characters (line breaks, tabs): the mailbox password
+      # also goes into Grafana's systemd environment file.
+      - item is not search('[\x00-\x1f\x7f]')
+    fail_msg: MAIL_PASSWORD and POSTFIXADMIN_ADMIN_PASSWORD must have 12 characters or more and no control characters
     quiet: true
+  loop: ["{{ mail_password }}", "{{ postfixadmin_admin_password }}"]
   no_log: true
 
 # Postfix asks debconf questions on install; preseed a quiet setup.
@@ -18,16 +19,23 @@
     value: No configuration
     vtype: select
 
-- name: Add the Dovecot repository (deb822, key scoped to this repository)
+# python3-debian (deb822_repository) comes from the base role.
+- name: Add the Dovecot, PostgreSQL and PHP repositories (deb822, keys scoped to each)
   ansible.builtin.deb822_repository:
-    name: dovecot
-    uris: "{{ mail_dovecot_repo_url }}"
-    suites: "{{ ansible_facts['distribution_release'] }}"
+    name: "{{ item.name }}"
+    uris: "{{ item.uri }}"
+    suites: "{{ item.suite }}"
     components: main
-    signed_by: "{{ mail_dovecot_repo_key_url }}"
+    signed_by: "{{ item.key }}"
+  loop:
+    - {name: dovecot, uri: "{{ mail_dovecot_repo_url }}", suite: "{{ ansible_facts['distribution_release'] }}", key: "{{ mail_dovecot_repo_key_url }}"}
+    - {name: pgdg, uri: "{{ mail_postgresql_repo_url }}", suite: "{{ ansible_facts['distribution_release'] }}-pgdg", key: "{{ mail_postgresql_repo_key_url }}"}
+    - {name: sury-php, uri: "{{ mail_php_repo_url }}", suite: "{{ ansible_facts['distribution_release'] }}", key: "{{ mail_php_repo_key_url }}"}
+  loop_control:
+    label: "{{ item.name }}"
   notify: Refresh apt cache
 
-- name: Refresh the apt cache now if the repository was added
+- name: Refresh the apt cache now if a repository was added
   ansible.builtin.meta: flush_handlers
 
 # Dovecot's packaged 10-ssl.conf points to the snakeoil certificate; without
@@ -40,7 +48,7 @@
 
 - name: Install Postfix and Dovecot {{ mail_dovecot_version }}
   ansible.builtin.apt:
-    name: "{{ ['postfix'] + mail_dovecot_packages | map('regex_replace', '$', '=' ~ mail_dovecot_version) }}"
+    name: "{{ ['postfix', 'postfix-pgsql'] + mail_dovecot_packages | map('regex_replace', '$', '=' ~ mail_dovecot_version) }}"
     state: present
     allow_change_held_packages: true
   notify: Restart Dovecot
@@ -52,6 +60,17 @@
     selection: hold
   loop: "{{ mail_dovecot_packages }}"
 
+- name: Install PostgreSQL and PHP
+  ansible.builtin.apt:
+    name: "{{ ['postgresql-' ~ mail_postgresql_version] + mail_php_packages | map('regex_replace', '^', 'php' ~ mail_php_version ~ '-') }}"
+    state: present
+    install_recommends: false
+
+- name: Install nginx
+  ansible.builtin.include_role:
+    name: nginx
+    tasks_from: install.yml
+
 - name: Create the vmail user
   ansible.builtin.user:
     name: vmail
@@ -61,35 +80,25 @@
     shell: /usr/sbin/nologin
     system: true
 
+# Dovecot's userdb returns the real group ID (it need not equal the UID).
+- name: Read the group of the vmail user
+  ansible.builtin.getent:
+    database: group
+    key: vmail
+
+- name: Remember the vmail group ID
+  ansible.builtin.set_fact:
+    mail_vmail_gid: "{{ ansible_facts.getent_group.vmail[1] }}"
+
 # Applied with the other changes when the handlers run below.
 - name: Issue the server certificate
   ansible.builtin.include_tasks: cert.yml
 
-# Hashed on the runner: the plaintext never leaves it. Deterministic salt
-# per host, so the hash only changes with the password.
-- name: Hash the mailbox password
-  ansible.builtin.command:
-    cmd: openssl passwd -6 -salt {{ (inventory_hostname | hash('sha256'))[:16] }} -stdin
-    stdin: "{{ mail_password }}"
-  delegate_to: localhost
-  become: false
-  register: mail_password_hash
-  changed_when: false
-  no_log: true
+- name: Set up the database
+  ansible.builtin.include_tasks: database.yml
 
-# passwd-file format user:password:uid:gid:gecos:home:shell: Dovecot 2.4
-# treats a line without the userdb columns as an unknown user (LMTP
-# rejects the mail), even with uid/gid/home set under "fields".
-- name: Deploy the Dovecot users
-  ansible.builtin.copy:
-    content: "{{ mail_user }}@{{ mail_domain }}:{SHA512-CRYPT}{{ mail_password_hash.stdout }}:vmail:vmail::\
-      {{ mail_vmail_dir }}/{{ mail_domain }}/{{ mail_user }}::\n"
-    dest: /etc/dovecot/users
-    owner: root
-    group: dovecot
-    mode: "0640"
-  no_log: true
-  notify: Restart Dovecot
+- name: Set up PostfixAdmin
+  ansible.builtin.include_tasks: postfixadmin.yml
 
 - name: Deploy the Dovecot configuration
   ansible.builtin.template:
@@ -101,20 +110,59 @@
     validate: doveconf -n -c %s
   notify: Restart Dovecot
 
-- name: Deploy the Postfix maps
+- name: Create the directory of the Postfix database maps
+  ansible.builtin.file:
+    path: /etc/postfix/pgsql
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Read by proxymap (user postfix); no password, the map holds none.
+- name: Deploy the Postfix database maps
   ansible.builtin.copy:
-    content: "{{ item.content }}"
-    dest: "{{ item.dest }}"
+    content: |
+      # Managed by Ansible (role mail)
+      hosts = unix:/var/run/postgresql
+      user = {{ mail_db_router }}
+      dbname = {{ mail_db_name }}
+      query = {{ item.query }}
+    dest: /etc/postfix/pgsql/{{ item.name }}.cf
+    owner: root
+    group: postfix
+    mode: "0640"
+  loop:
+    - {name: domains, query: "SELECT domain FROM domain WHERE domain = '%s' AND backupmx = false AND active = true"}
+    - {name: mailboxes, query: "SELECT maildir FROM mailbox WHERE username = '%s' AND active = true"}
+    # Aliases only work while their domain is active as well.
+    - name: aliases
+      query: >-
+        SELECT goto FROM alias JOIN domain ON domain.domain = alias.domain
+        WHERE alias.address = '%s' AND alias.active = true AND domain.active = true
+    - name: alias-domains
+      query: >-
+        SELECT goto FROM alias, alias_domain, domain WHERE alias_domain.alias_domain = '%d'
+        AND alias.address = '%u' || '@' || alias_domain.target_domain
+        AND domain.domain = alias_domain.target_domain
+        AND alias.active = true AND alias_domain.active = true AND domain.active = true
+    # Catch-all (@target) of the target domain of an alias domain.
+    - name: alias-domains-catchall
+      query: >-
+        SELECT goto FROM alias, alias_domain, domain WHERE alias_domain.alias_domain = '%d'
+        AND alias.address = '@' || alias_domain.target_domain
+        AND domain.domain = alias_domain.target_domain
+        AND alias.active = true AND alias_domain.active = true AND domain.active = true
+  loop_control:
+    label: "{{ item.name }}"
+  notify: Reload Postfix
+
+- name: Deploy the relay login map
+  ansible.builtin.copy:
+    content: "{{ (mail_relayhost ~ ' ' ~ mail_relay_user ~ ':' ~ mail_relay_password ~ '\n') if mail_relay_user else '' }}"
+    dest: /etc/postfix/sasl_passwd
     owner: root
     group: root
     mode: "0600"
-  loop:
-    - dest: /etc/postfix/vmailbox
-      content: "{{ mail_user }}@{{ mail_domain }} {{ mail_domain }}/{{ mail_user }}/\n"
-    - dest: /etc/postfix/sasl_passwd
-      content: "{{ (mail_relayhost ~ ' ' ~ mail_relay_user ~ ':' ~ mail_relay_password ~ '\n') if mail_relay_user else '' }}"
-  loop_control:
-    label: "{{ item.dest }}"
   no_log: true
   notify: Rebuild the Postfix maps
 
@@ -149,12 +197,12 @@
   ansible.builtin.command: postfix check
   changed_when: false
 
-- name: Enable and start Postfix and Dovecot
+- name: Enable and start the services
   ansible.builtin.systemd_service:
     name: "{{ item }}"
     state: started
     enabled: true
-  loop: [postfix, dovecot]
+  loop: ["postgresql@{{ mail_postgresql_version }}-main", "php{{ mail_php_version }}-fpm", nginx, postfix, dovecot]
 
 - name: Check the mailbox login
   ansible.builtin.command:
@@ -169,3 +217,27 @@
   ansible.builtin.command:
     cmd: doveadm user {{ mail_user }}@{{ mail_domain }}
   changed_when: false
+
+- name: Check the Postfix lookup of the mailbox
+  ansible.builtin.command:
+    argv: [postmap, -q, "{{ mail_user }}@{{ mail_domain }}", "proxy:pgsql:/etc/postfix/pgsql/mailboxes.cf"]
+  changed_when: false
+
+# Only after the database-backed services passed the checks above.
+- name: Remove the former passwd-file and mailbox map
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: [/etc/dovecot/users, /etc/postfix/vmailbox, /etc/postfix/vmailbox.db]
+
+# Checked from the runner against the lab root CA: proves the chain.
+- name: Check PostfixAdmin over HTTPS
+  ansible.builtin.uri:
+    url: "https://{{ ansible_host }}/login.php"
+    ca_path: "{{ pki_root_ca_local }}"
+  delegate_to: localhost
+  become: false
+  register: mail_postfixadmin_status
+  until: mail_postfixadmin_status.status == 200
+  retries: 12
+  delay: 5

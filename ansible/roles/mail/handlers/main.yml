@@ -4,10 +4,7 @@
     update_cache: true
 
 - name: Rebuild the Postfix maps
-  ansible.builtin.command: postmap {{ item }}
-  loop:
-    - /etc/postfix/vmailbox
-    - /etc/postfix/sasl_passwd
+  ansible.builtin.command: postmap /etc/postfix/sasl_passwd
   changed_when: true
   notify: Reload Postfix
 
@@ -20,3 +17,26 @@
   ansible.builtin.systemd_service:
     name: dovecot
     state: restarted
+
+- name: Restart PostgreSQL
+  ansible.builtin.systemd_service:
+    name: postgresql@{{ mail_postgresql_version }}-main
+    state: restarted
+
+- name: Reload PHP-FPM
+  ansible.builtin.systemd_service:
+    name: php{{ mail_php_version }}-fpm
+    state: reloaded
+
+# Also defined by the nginx role (its install tasks run here); here so
+# that playbooks/renew-certs.yml, which only runs cert.yml, has them.
+- name: Check the nginx configuration of the mail server
+  ansible.builtin.command: nginx -t
+  changed_when: false
+  listen: Reload nginx
+
+- name: Reload nginx on the mail server
+  ansible.builtin.systemd_service:
+    name: nginx
+    state: reloaded
+  listen: Reload nginx

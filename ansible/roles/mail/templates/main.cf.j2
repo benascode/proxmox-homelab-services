@@ -13,9 +13,12 @@ append_dot_mydomain = no
 alias_maps = hash:/etc/aliases
 alias_database = hash:/etc/aliases
 
-# Mailboxes: delivered to Dovecot over LMTP.
-virtual_mailbox_domains = {{ mail_domain }}
-virtual_mailbox_maps = hash:/etc/postfix/vmailbox
+# Domains, mailboxes and aliases from the PostfixAdmin database, read
+# through proxymap (the chrooted smtpd/cleanup cannot reach the socket);
+# mail is delivered to Dovecot over LMTP.
+virtual_mailbox_domains = proxy:pgsql:/etc/postfix/pgsql/domains.cf
+virtual_mailbox_maps = proxy:pgsql:/etc/postfix/pgsql/mailboxes.cf
+virtual_alias_maps = proxy:pgsql:/etc/postfix/pgsql/aliases.cf, proxy:pgsql:/etc/postfix/pgsql/alias-domains.cf, proxy:pgsql:/etc/postfix/pgsql/alias-domains-catchall.cf
 virtual_transport = lmtp:unix:private/dovecot-lmtp
 
 # TLS (certificate of the lab PKI).
@@ -23,6 +26,8 @@ smtpd_tls_chain_files = {{ mail_cert_dir }}/key.pem, {{ mail_cert_dir }}/cert.pe
 smtpd_tls_security_level = may
 smtpd_tls_mandatory_protocols = >=TLSv1.2
 smtpd_tls_protocols = >=TLSv1.2
+smtpd_tls_mandatory_ciphers = high
+smtpd_tls_auth_only = yes
 smtp_tls_security_level = {{ 'secure' if mail_relayhost else 'may' }}
 smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt
 
@@ -33,6 +38,9 @@ smtpd_sasl_auth_enable = no
 smtpd_relay_restrictions = permit_mynetworks, permit_sasl_authenticated, reject_unauth_destination
 smtpd_recipient_restrictions = reject_non_fqdn_recipient, reject_unknown_recipient_domain
 message_size_limit = 52428800
+# Hardening: no address probing, clients must greet properly.
+disable_vrfy_command = yes
+smtpd_helo_required = yes
 
 {% if mail_relayhost %}
 # Outgoing mail through a smarthost: its certificate must be valid for

@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: Ben Schwarz
+  description: "HTTP to HTTPS redirect for a web UI (pvelabctl guest redirect)"
+  license: MIT
+  min_ansible_version: "2.18"
+  platforms:
+    - name: Debian
+      versions: [trixie]
+dependencies: []

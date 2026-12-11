@@ -20,6 +20,9 @@
     group: mimir
     mode: "0750"
 
+- name: Issue the server certificate
+  ansible.builtin.include_tasks: cert.yml
+
 - name: Deploy the Mimir configuration
   ansible.builtin.template:
     src: config.yml.j2
@@ -40,8 +43,16 @@
 
 - name: Wait until Mimir is ready
   ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ mimir_http_port }}/ready"
+    # HTTPS on the host address (in the certificate; lab root CA trusted).
+    url: "https://{{ ansible_host }}:{{ mimir_http_port }}/ready"
   register: mimir_ready
   until: mimir_ready.status == 200
   retries: 30
   delay: 5
+
+# http://<name>.{{ pki_domain }} in a browser lands on the HTTPS port.
+- name: Redirect HTTP to the HTTPS port of the web interface
+  ansible.builtin.include_role:
+    name: https_redirect
+  vars:
+    https_redirect_port: "{{ mimir_http_port }}"

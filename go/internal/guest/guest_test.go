@@ -387,3 +387,49 @@ func TestWaitPath(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRedirectTarget(t *testing.T) {
+	r := Redirect{Port: 3000, Names: []string{"grafana.home.arpa", "grafana-lxc.home.arpa", "10.10.20.150"}}
+	for _, c := range []struct{ host, uri, want string }{
+		{"grafana.home.arpa", "/", "https://grafana.home.arpa:3000/"},
+		{"GRAFANA-LXC.home.arpa.", "/d/x?a=1", "https://grafana-lxc.home.arpa:3000/d/x?a=1"},
+		{"10.10.20.150:80", "/login", "https://10.10.20.150:3000/login"},
+		{"evil.example", "/", "https://grafana.home.arpa:3000/"},
+		{"grafana.home.arpa", "//evil.example/", "https://grafana.home.arpa:3000//evil.example/"},
+	} {
+		if got := r.Target(c.host, c.uri); got != c.want {
+			t.Errorf("Target(%q, %q) = %q, want %q", c.host, c.uri, got, c.want)
+		}
+	}
+	if got := (Redirect{Port: 443, Names: []string{"mail.home.arpa"}}).Target("x", "/"); got != "https://mail.home.arpa/" {
+		t.Errorf("port 443: %q", got)
+	}
+}
+
+func TestServedMatches(t *testing.T) {
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	defer srv.Close()
+	dir := t.TempDir()
+	served := filepath.Join(dir, "served.pem")
+	other := filepath.Join(dir, "other.pem")
+	if err := os.WriteFile(served, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// httptest always uses the same certificate: sign another one.
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "other"},
+		NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour)}, &x509.Certificate{SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "other"}}, &k.PublicKey, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	addr := srv.Listener.Addr().String()
+	if ok, err := ServedMatches(t.Context(), addr, served); err != nil || !ok {
+		t.Errorf("served: %v %v", ok, err)
+	}
+	if ok, err := ServedMatches(t.Context(), addr, other); err != nil || ok {
+		t.Errorf("other: %v %v", ok, err)
+	}
+}

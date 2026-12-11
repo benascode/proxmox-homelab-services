@@ -32,6 +32,39 @@
   roles:
     - pki_trust
 
+- name: OPNsense web GUI certificate (lab PKI, through the API)
+  hosts: vault
+  gather_facts: false
+  roles:
+    - opnsense_cert
+
+- name: Lab DNS names on OPNsense (Unbound, through the API)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - opnsense_dns
+
+- name: Check that every guest resolves the lab DNS names
+  hosts: all
+  gather_facts: false
+  tasks:
+    # Another guest's name: the own one may be in /etc/hosts (cloud-init).
+    - name: Resolve another guest through the gateway
+      vars:
+        site_dns_peer: "{{ groups['all'] | reject('equalto', inventory_hostname) | first | default(inventory_hostname) }}"
+      ansible.builtin.command:
+        argv: [getent, ahostsv4, "{{ site_dns_peer }}.{{ pki_domain }}"]
+      register: site_dns_check
+      changed_when: false
+      # Exactly the declared address; negative answers from before the
+      # sync may still be cached for a while.
+      until: >-
+        site_dns_check.rc == 0 and
+        (site_dns_check.stdout_lines | map('split') | map('first') | unique | list) == [hostvars[site_dns_peer].ansible_host]
+      retries: 10
+      delay: 6
+
 - name: FreeRADIUS (WPA-Enterprise for the access points)
   hosts: radius
   roles:

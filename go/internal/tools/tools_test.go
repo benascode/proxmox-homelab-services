@@ -65,8 +65,8 @@ func TestHasVersion(t *testing.T) {
 		"Terraform v1.17.2":                      true,
 		"Terraform v1.17.20":                     false,
 		"TFLint version 0.66.0":                  true,
-		"golangci-lint has version 2.15.0 built": true,
-		"golangci-lint has version 2.15.01":      false,
+		"golangci-lint has version 2.16.0 built": true,
+		"golangci-lint has version 2.16.01":      false,
 	}
 	for line, want := range cases {
 		if got := hasVersion(line, pick(line)); got != want {
@@ -82,6 +82,6 @@ func pick(line string) string {
 	case strings.HasPrefix(line, "TFLint"):
 		return "0.66.0"
 	default:
-		return "2.15.0"
+		return "2.16.0"
 	}
 }

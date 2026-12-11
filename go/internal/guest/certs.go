@@ -2,7 +2,9 @@ package guest
 
 import (
 	"bufio"
+	"context"
 	"crypto"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -183,4 +185,26 @@ func WriteFileAtomic(path string, data []byte, mode os.FileMode) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
+}
+
+// ServedMatches reports whether the TLS server at addr presents the leaf
+// of the certificate file (a service that has not reloaded after a
+// renewal still serves the old one). Only the leaf is compared, the chain
+// is not verified here.
+func ServedMatches(ctx context.Context, addr, certFile string) (bool, error) {
+	chain, err := ReadChain(certFile)
+	if err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	// No chain verification: only the leaf is compared with the file.
+	d := tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}}
+	conn, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	peers := conn.(*tls.Conn).ConnectionState().PeerCertificates
+	return len(peers) > 0 && peers[0].Equal(chain[0]), nil
 }

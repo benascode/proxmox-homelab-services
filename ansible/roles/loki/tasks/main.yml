@@ -21,7 +21,25 @@
     mode: "0750"
   loop: [chunks, rules, compactor]
 
+# The package's user has the group nogroup; the certificate key gets a
+# group of its own.
+- name: Create the group loki for the certificate key
+  ansible.builtin.group:
+    name: loki
+    system: true
+
+- name: Add the user loki to it
+  ansible.builtin.user:
+    name: loki
+    groups: [loki]
+    append: true
+  notify: Restart Loki
+
+- name: Issue the server certificate
+  ansible.builtin.include_tasks: cert.yml
+
 # The packaged unit runs "loki -config.file /etc/loki/config.yml".
+
 - name: Deploy the Loki configuration
   ansible.builtin.template:
     src: config.yml.j2
@@ -42,8 +60,16 @@
 
 - name: Wait until Loki is ready
   ansible.builtin.uri:
-    url: "http://127.0.0.1:{{ loki_http_port }}/ready"
+    # HTTPS on the host address (in the certificate; lab root CA trusted).
+    url: "https://{{ ansible_host }}:{{ loki_http_port }}/ready"
   register: loki_ready
   until: loki_ready.status == 200
   retries: 30
   delay: 5
+
+# http://<name>.{{ pki_domain }} in a browser lands on the HTTPS port.
+- name: Redirect HTTP to the HTTPS port of the web interface
+  ansible.builtin.include_role:
+    name: https_redirect
+  vars:
+    https_redirect_port: "{{ loki_http_port }}"

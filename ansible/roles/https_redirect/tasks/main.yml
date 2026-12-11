@@ -1,0 +1,42 @@
+---
+- name: Install pvelabctl (redirect server)
+  ansible.builtin.include_role:
+    name: pvelabctl
+
+# Its checksum goes into the unit, so a new pvelabctl restarts the service.
+- name: Read the checksum of pvelabctl
+  ansible.builtin.stat:
+    path: "{{ pvelabctl_path }}"
+    checksum_algorithm: sha256
+  register: https_redirect_binary
+
+- name: Install the HTTPS redirect service
+  ansible.builtin.template:
+    src: pvelab-https-redirect.service.j2
+    dest: /etc/systemd/system/pvelab-https-redirect.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the HTTPS redirect
+
+- name: Enable and start the HTTPS redirect
+  ansible.builtin.systemd_service:
+    name: pvelab-https-redirect
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Apply the redirect changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Check the redirect
+  ansible.builtin.uri:
+    url: "http://{{ ansible_host }}/"
+    follow_redirects: none
+    status_code: [301]
+  register: https_redirect_check
+  delegate_to: localhost
+  become: false
+  failed_when: >-
+    https_redirect_check.status != 301 or
+    not https_redirect_check.location.startswith('https://' ~ ansible_host ~ (':' ~ https_redirect_port if https_redirect_port | int != 443 else '') ~ '/')

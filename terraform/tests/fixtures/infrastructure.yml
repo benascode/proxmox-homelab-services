@@ -28,6 +28,7 @@ containers:
     vmid: 201
     hostname: "nginx-lxc"
     groups: ["webservers"]
+    dns_names: ["www"]
     template: "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
     cores: 1
     memory: 512

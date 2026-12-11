@@ -1,0 +1,56 @@
+---
+# Server certificate for the UI, valid for every node address (the
+# NodePort answers on all nodes). Stored as the TLS secret that the pod
+# mounts; Headlamp restarts when the secret changes. Also run on its own
+# by playbooks/renew-certs.yml.
+- name: Issue the server certificate
+  ansible.builtin.include_role:
+    name: pki_cert
+  vars:
+    pki_cert_dir: "{{ headlamp_cert_dir }}"
+    pki_cert_ip_sans: "{{ groups['k8s'] | map('extract', hostvars, 'ansible_host') | list }}"
+    # Names of every node (and their dns_names), like the addresses.
+    pki_cert_alt_names: >-
+      {{ (groups['k8s'] + (groups['k8s'] | map('extract', hostvars, 'dns_names') | map('default', []) | flatten))
+         | reject('equalto', inventory_hostname)
+         | map('regex_replace', '$', '.' ~ pki_domain) | list
+         | union(pki_cert_dns_names) }}
+
+- name: Render the namespace and the TLS secret
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop:
+    - [kubectl, create, namespace, "{{ headlamp_namespace }}", --dry-run=client, -o, yaml]
+    - [kubectl, create, secret, tls, "{{ headlamp_tls_secret }}", --namespace, "{{ headlamp_namespace }}",
+       "--cert={{ headlamp_cert_dir }}/cert.pem", "--key={{ headlamp_cert_dir }}/key.pem", --dry-run=client, -o, yaml]
+  loop_control:
+    label: "{{ item[2] }} {{ item[3] }}"
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: headlamp_manifests
+  changed_when: false
+  no_log: true
+
+- name: Apply the namespace and the TLS secret
+  ansible.builtin.command:
+    argv: [kubectl, apply, -f, "-"]
+    stdin: "{{ item.stdout }}"
+  loop: "{{ headlamp_manifests.results }}"
+  loop_control:
+    label: "{{ item.item[2] }} {{ item.item[3] }}"
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: headlamp_apply
+  changed_when: "'unchanged' not in headlamp_apply.stdout"
+  no_log: true
+
+# Headlamp reads the certificate at start.
+- name: Restart Headlamp for a new certificate
+  ansible.builtin.command:
+    argv: [kubectl, rollout, restart, deployment/headlamp, --namespace, "{{ headlamp_namespace }}"]
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  when:
+    - headlamp_apply.results[1] is changed
+    - headlamp_deployed | default(true)
+  changed_when: true

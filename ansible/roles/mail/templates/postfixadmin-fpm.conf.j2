@@ -1,0 +1,20 @@
+; {{ ansible_managed }}
+; PHP-FPM pool of PostfixAdmin. Runs as www-data (mapped to the database
+; role "{{ mail_db_name }}"); only nginx may use the socket.
+[postfixadmin]
+user = www-data
+group = www-data
+listen = /run/php/postfixadmin.sock
+listen.owner = nginx
+listen.group = nginx
+listen.mode = 0600
+pm = ondemand
+pm.max_children = 5
+pm.process_idle_timeout = 60s
+php_admin_value[expose_php] = Off
+php_admin_flag[allow_url_fopen] = Off
+php_admin_flag[session.use_strict_mode] = On
+php_admin_value[open_basedir] = {{ mail_postfixadmin_root }}/:/var/lib/php/sessions/:/tmp/
+php_admin_flag[session.cookie_secure] = On
+php_admin_flag[session.cookie_httponly] = On
+php_admin_value[session.cookie_samesite] = Strict

@@ -1,0 +1,23 @@
+# {{ ansible_managed }}
+# Kernel hardening of the VMs (CIS Debian oriented). Containers share the
+# host kernel and cannot set these. "*" covers all, default and every
+# interface that already exists (a host still honours a redirect if only
+# the interface value allows it); systemd-sysctl applies it at boot. Routing-related values that Docker,
+# Kubernetes and Cilium need (ip_forward, rp_filter) are not touched.
+net.ipv4.conf.*.accept_redirects = 0
+net.ipv4.conf.*.secure_redirects = 0
+net.ipv4.conf.*.send_redirects = 0
+net.ipv4.conf.*.accept_source_route = 0
+net.ipv4.conf.*.log_martians = 1
+net.ipv4.icmp_echo_ignore_broadcasts = 1
+net.ipv4.icmp_ignore_bogus_error_responses = 1
+net.ipv4.tcp_syncookies = 1
+net.ipv6.conf.*.accept_redirects = 0
+net.ipv6.conf.*.accept_source_route = 0
+kernel.kptr_restrict = 2
+kernel.dmesg_restrict = 1
+kernel.yama.ptrace_scope = 1
+kernel.randomize_va_space = 2
+fs.suid_dumpable = 0
+fs.protected_hardlinks = 1
+fs.protected_symlinks = 1

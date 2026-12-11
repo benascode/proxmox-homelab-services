@@ -13,6 +13,9 @@ locals {
   target_node = (var.pve_node != null && var.pve_node != "" ? var.pve_node :
   length(local.host_nodes) == 1 ? local.host_nodes[0] : "")
 
+  # Internal DNS domain (network.domain, default home.arpa).
+  dns_domain = coalesce(try(local.infra.network.domain, null), "home.arpa")
+
   containers       = local.infra.containers
   virtual_machines = local.infra.virtual_machines
 

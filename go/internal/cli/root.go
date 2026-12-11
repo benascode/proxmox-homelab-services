@@ -93,7 +93,7 @@ customisation, OPNsense image, commands inside the runner container) use SSH.
 	_ = root.MarkPersistentFlagFilename("config", "yml", "yaml")
 	_ = root.MarkPersistentFlagFilename("ssh-key")
 
-	root.AddCommand(a.pveCommand(), a.infraCommand(), a.metricsCommand(), a.ciCommand(), a.toolsCommand(), a.guestCommand())
+	root.AddCommand(a.pveCommand(), a.infraCommand(), a.metricsCommand(), a.ciCommand(), a.toolsCommand(), a.guestCommand(), a.opnsenseAPICommand())
 	return root
 }
 

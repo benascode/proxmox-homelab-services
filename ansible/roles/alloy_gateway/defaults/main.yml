@@ -1,12 +1,12 @@
 ---
 # Pinned package version (apt.grafana.com).
-alloy_gateway_version: "1.22.0-1"
+alloy_gateway_version: "1.22.1-1"
 # Receivers
 alloy_gateway_otlp_http_port: 4318   # Proxmox OpenTelemetry metric server
 alloy_gateway_otlp_grpc_port: 4317   # other OTLP senders
-# Backends
-alloy_gateway_mimir_url: "http://{{ mimir_host }}:{{ mimir_http_port }}"
-alloy_gateway_loki_url: "http://{{ loki_host }}:{{ loki_http_port }}"
+# Backends (HTTPS; the lab root CA is in the system trust store)
+alloy_gateway_mimir_url: "https://{{ mimir_host }}:{{ mimir_http_port }}"
+alloy_gateway_loki_url: "https://{{ loki_host }}:{{ loki_http_port }}"
 # Node exporter collectors to skip. Containers have no udev and only see
 # the host's block devices, so diskstats is off there.
 alloy_gateway_disabled_collectors: "{{ ['diskstats'] if ansible_facts['virtualization_type'] | default('') == 'lxc' else [] }}"

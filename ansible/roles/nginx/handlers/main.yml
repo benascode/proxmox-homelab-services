@@ -1,0 +1,17 @@
+---
+- name: Refresh the apt cache for nginx
+  ansible.builtin.apt:
+    update_cache: true
+
+# Both run on "Reload nginx", in this order: a broken configuration fails
+# the play instead of the reload.
+- name: Check the nginx configuration
+  ansible.builtin.command: nginx -t
+  changed_when: false
+  listen: Reload nginx
+
+- name: Reload the nginx service
+  ansible.builtin.systemd_service:
+    name: nginx
+    state: reloaded
+  listen: Reload nginx

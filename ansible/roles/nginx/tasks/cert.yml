@@ -1,0 +1,15 @@
+---
+# Server certificate for HTTPS; nginx reloads (handler) on renewal. Also
+# run on its own by playbooks/renew-certs.yml.
+- name: Issue the server certificate
+  ansible.builtin.include_role:
+    name: pki_cert
+  vars:
+    pki_cert_dir: "{{ nginx_cert_dir }}"
+
+- name: Queue a reload for a new certificate
+  ansible.builtin.debug:
+    msg: new server certificate
+  changed_when: true
+  when: pki_cert_issued is defined and pki_cert_issued is changed
+  notify: Reload nginx

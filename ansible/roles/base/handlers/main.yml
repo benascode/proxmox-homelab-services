@@ -1,0 +1,15 @@
+---
+- name: Reload systemd-networkd
+  ansible.builtin.command: networkctl reload
+  changed_when: true
+
+# Socket-activated sshd reads the configuration per connection; a running
+# ssh.service is reloaded.
+- name: Reload the SSH server
+  ansible.builtin.command: systemctl try-reload-or-restart ssh.service  # noqa: command-instead-of-module (only if running)
+  changed_when: true
+
+- name: Apply the kernel settings
+  ansible.builtin.systemd_service:
+    name: systemd-sysctl
+    state: restarted

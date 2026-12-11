@@ -1,6 +1,7 @@
 ---
 # Renews the lab certificates (Vault PKI) that expire within 30 days and
-# reloads the services that use them. Nothing else changes. Run weekly
+# reloads the services that use them (every HTTPS web interface, RADIUS,
+# mail and the OPNsense web GUI). Nothing else changes. Run weekly
 # by the workflow "Renew certificates" (inventory from the last deploy);
 # site.yml does the same on every deploy.
 
@@ -44,4 +45,66 @@
     - name: Renew the certificate
       ansible.builtin.include_role:
         name: mail
+        tasks_from: cert.yml
+
+- name: OPNsense web GUI certificate
+  hosts: vault
+  gather_facts: false
+  tasks:
+    - name: Renew the certificate
+      ansible.builtin.include_role:
+        name: opnsense_cert
+
+- name: Mimir server certificate
+  hosts: mimir
+  gather_facts: false
+  tasks:
+    - name: Renew the certificate
+      ansible.builtin.include_role:
+        name: mimir
+        tasks_from: cert.yml
+
+- name: Loki server certificate
+  hosts: loki
+  gather_facts: false
+  tasks:
+    - name: Renew the certificate
+      ansible.builtin.include_role:
+        name: loki
+        tasks_from: cert.yml
+
+- name: Nginx server certificate
+  hosts: webservers
+  gather_facts: false
+  tasks:
+    - name: Renew the certificate
+      ansible.builtin.include_role:
+        name: nginx
+        tasks_from: cert.yml
+
+- name: Portainer server certificate
+  hosts: swarm_manager[0]
+  gather_facts: false
+  tasks:
+    - name: Renew the certificate
+      ansible.builtin.include_role:
+        name: portainer
+        tasks_from: cert.yml
+
+- name: Headlamp server certificate
+  hosts: k8s_control_plane[0]
+  gather_facts: false
+  tasks:
+    - name: Renew the certificate
+      ansible.builtin.include_role:
+        name: headlamp
+        tasks_from: cert.yml
+
+- name: Grafana server certificate
+  hosts: grafana
+  gather_facts: false
+  tasks:
+    - name: Renew the certificate
+      ansible.builtin.include_role:
+        name: grafana
         tasks_from: cert.yml

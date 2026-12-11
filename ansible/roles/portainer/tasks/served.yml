@@ -1,0 +1,39 @@
+---
+# Restarts Portainer if it does not serve the certificate on disk (new
+# certificate, or a run that stopped between renewal and restart). Run
+# after the stack is deployed: an older stack without the certificate
+# mount would never serve it.
+# On the first deploy the service does not exist yet.
+- name: List the swarm services
+  ansible.builtin.command: docker service ls --format '{{ "{{" }} .Name {{ "}}" }}'
+  register: portainer_running
+  changed_when: false
+
+# Compares the served certificate with the file, so a run that stopped
+# between renewal and restart still restarts Portainer next time.
+- name: Check the certificate Portainer serves
+  ansible.builtin.command:
+    argv: ["{{ pvelabctl_path }}", guest, cert, served, "--addr=127.0.0.1:{{ portainer_https_port }}", "--cert={{ portainer_cert_dir }}/cert.pem"]
+  register: portainer_served
+  changed_when: false
+  failed_when: false
+  when: portainer_stack_name ~ '_portainer' in portainer_running.stdout_lines
+
+- name: Restart Portainer for a new certificate
+  ansible.builtin.command: docker service update --force --detach=false {{ portainer_stack_name }}_portainer
+  when:
+    - portainer_stack_name ~ '_portainer' in portainer_running.stdout_lines
+    - portainer_served.rc != 0
+  changed_when: true
+
+- name: Check that Portainer serves the new certificate
+  ansible.builtin.command:
+    argv: ["{{ pvelabctl_path }}", guest, cert, served, "--addr=127.0.0.1:{{ portainer_https_port }}", "--cert={{ portainer_cert_dir }}/cert.pem"]
+  register: portainer_served_after
+  changed_when: false
+  until: portainer_served_after.rc == 0
+  retries: 12
+  delay: 5
+  when:
+    - portainer_stack_name ~ '_portainer' in portainer_running.stdout_lines
+    - portainer_served.rc != 0

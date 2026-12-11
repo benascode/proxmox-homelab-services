@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/benascode/proxmox-homelab-services/go/internal/config"
 	"github.com/benascode/proxmox-homelab-services/go/internal/pve"
@@ -218,5 +220,22 @@ func TestCIMaskNodes(t *testing.T) {
 	}
 	if got, want := out.String(), "::add-mask::pve-a\n::add-mask::pve-b\n"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestWebGUICertCurrent(t *testing.T) {
+	now := time.Now()
+	leaf := &x509.Certificate{NotAfter: now.Add(60 * 24 * time.Hour)}
+	if err := webGUICertCurrent(false, leaf, nil, 30*24*time.Hour, now); err != nil {
+		t.Fatalf("valid lab certificate: %v", err)
+	}
+	if err := webGUICertCurrent(true, leaf, nil, 30*24*time.Hour, now); err == nil {
+		t.Fatal("initial certificate kept")
+	}
+	if err := webGUICertCurrent(false, leaf, nil, 90*24*time.Hour, now); err == nil {
+		t.Fatal("expiring certificate kept")
+	}
+	if err := webGUICertCurrent(false, leaf, []string{"opnsense.home.arpa"}, 30*24*time.Hour, now); err == nil {
+		t.Fatal("certificate without the declared name kept")
 	}
 }

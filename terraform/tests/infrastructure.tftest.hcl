@@ -39,8 +39,13 @@ run "maps_yaml_to_resources" {
   }
 
   assert {
-    condition     = length(proxmox_virtual_environment_container.ct["webserver_01"].initialization[0].dns) == 0
-    error_message = "without dns the host's resolver settings must apply"
+    condition     = proxmox_virtual_environment_container.ct["webserver_01"].initialization[0].dns[0].servers == tolist(["10.10.20.1"])
+    error_message = "without dns the gateway must be the resolver"
+  }
+
+  assert {
+    condition     = proxmox_virtual_environment_container.ct["webserver_01"].initialization[0].dns[0].domain == "home.arpa"
+    error_message = "search domain must default to home.arpa"
   }
 
   assert {
@@ -114,6 +119,11 @@ run "generates_inventory" {
   assert {
     condition     = local.inventory.all.vars.ansible_ssh_private_key_file == "tests/fixtures/test_key"
     error_message = "inventory must point to the runner key"
+  }
+
+  assert {
+    condition     = tolist(local.inventory.all.hosts["nginx-lxc"].dns_names) == tolist(["www"]) && length(local.inventory.all.hosts["debian-vm"].dns_names) == 0 && local.inventory.all.vars.dns_domain == "home.arpa"
+    error_message = "inventory must carry dns_names and dns_domain"
   }
 }
 

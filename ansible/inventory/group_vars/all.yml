@@ -27,6 +27,9 @@ unifi_mongo_root_password: "{{ lookup('env', 'UNIFI_MONGO_ROOT_PASSWORD') }}"
 mail_domain: home.arpa
 mail_user: homelab
 mail_password: "{{ lookup('env', 'MAIL_PASSWORD') }}"
+# Superadmin admin@<mail_domain> of PostfixAdmin (CI secret
+# POSTFIXADMIN_ADMIN_PASSWORD, >= 12 chars).
+postfixadmin_admin_password: "{{ lookup('env', 'POSTFIXADMIN_ADMIN_PASSWORD') }}"
 
 # Observability ports, shared by listeners and clients
 mimir_http_port: 9009
@@ -44,14 +47,19 @@ mimir_host: "{{ hostvars[groups['mimir'][0]]['ansible_host'] }}"
 loki_host: "{{ hostvars[groups['loki'][0]]['ansible_host'] }}"
 
 # Kubernetes, shared by the kubernetes_* and headlamp roles
-kubernetes_version: "1.37.3"       # pins kubeadm/kubelet/kubectl and kubeadm init
+kubernetes_version: "1.37.4"       # pins kubeadm/kubelet/kubectl and kubeadm init
 kubernetes_domain: home.arpa       # node names resolve as <host>.<domain>
 # Must not overlap the lab networks (10.10.10.0/24, 10.10.20.0/24).
 kubernetes_pod_cidr: 10.244.0.0/16
 kubernetes_service_cidr: 10.96.0.0/12
 
-# PKI (Vault): server certificates are issued for <host>.<pki_domain>.
-pki_domain: home.arpa
+# OPNsense LAN address: web GUI and API (role opnsense_cert).
+opnsense_lan_address: 10.10.10.1
+
+# PKI (Vault): server certificates are issued for <host>.<pki_domain>
+# plus <name>.<pki_domain> for every name in dns_names (inventory). The
+# domain is network.domain of the declaration (inventory var dns_domain).
+pki_domain: "{{ dns_domain | default('home.arpa') }}"
 vault_host: "{{ groups['vault'][0] }}"
 vault_local_port: 8210
 vault_local_url: "http://127.0.0.1:{{ vault_local_port }}"
@@ -62,3 +70,21 @@ pvelabctl_path: /usr/local/bin/pvelabctl
 pki_trust_file: /usr/local/share/ca-certificates/homelab-root-ca.crt
 # Root CA on the runner (written by the vault role, read by pki_trust).
 pki_root_ca_local: "{{ lookup('env', 'HOME') }}/.cache/pvelab/homelab-root-ca.pem"
+
+# systemd sandbox of the pvelabctl units that run as root (Vault unseal
+# and snapshot, certificate metric): read-only system, no privileges or
+# capabilities, local network only. Works in unprivileged containers
+# with nesting. Units add ReadWritePaths= for what they write.
+pvelab_unit_hardening: |
+  NoNewPrivileges=yes
+  CapabilityBoundingSet=
+  ProtectSystem=strict
+  ProtectHome=read-only
+  PrivateTmp=yes
+  ProtectKernelModules=yes
+  ProtectControlGroups=yes
+  RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+  RestrictNamespaces=yes
+  LockPersonality=yes
+  MemoryDenyWriteExecute=yes
+  SystemCallArchitectures=native

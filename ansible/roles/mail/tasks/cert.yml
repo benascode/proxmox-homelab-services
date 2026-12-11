@@ -1,13 +1,12 @@
 ---
-# Server certificate for submission and IMAPS; Postfix and Dovecot pick
-# it up through the handlers. Also run on its own by
-# playbooks/renew-certs.yml.
+# Server certificate for submission, IMAPS and PostfixAdmin (HTTPS);
+# Postfix, Dovecot and nginx pick it up through the handlers. Also run on
+# its own by playbooks/renew-certs.yml.
 - name: Issue the server certificate
   ansible.builtin.include_role:
     name: pki_cert
   vars:
     pki_cert_dir: "{{ mail_cert_dir }}"
-    pki_cert_alt_names: ["mail.{{ mail_domain }}"]
     pki_cert_group: dovecot
 
 - name: Queue a reload for a new certificate
@@ -15,4 +14,4 @@
     msg: new server certificate
   changed_when: true
   when: pki_cert_issued is defined and pki_cert_issued is changed
-  notify: [Reload Postfix, Restart Dovecot]
+  notify: [Reload Postfix, Restart Dovecot, Reload nginx]

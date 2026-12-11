@@ -4,3 +4,5 @@ portainer_stack_file: "{{ playbook_dir }}/../../config/portainer-agent-stack.yml
 portainer_stack_name: portainer
 portainer_dir: /opt/portainer
 portainer_https_port: 9443
+# Lab certificate; the stack file bind-mounts this directory.
+portainer_cert_dir: /etc/ssl/homelab

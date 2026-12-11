@@ -14,14 +14,26 @@ ssl_min_protocol = TLSv1.2
 auth_mechanisms = plain login
 auth_allow_cleartext = no
 
-passdb passwd-file {
-  passwd_file_path = /etc/dovecot/users
+# Accounts from the PostfixAdmin database: local socket, peer
+# authentication as "{{ mail_db_auth }}" (no password). Dovecot quotes
+# and escapes the %{...} values itself.
+sql_driver = pgsql
+pgsql /var/run/postgresql {
+  parameters {
+    dbname = {{ mail_db_name }}
+    user = {{ mail_db_auth }}
+  }
 }
-userdb passwd-file {
-  passwd_file_path = /etc/dovecot/users
+
+passdb sql {
+  default_password_scheme = ARGON2ID
+  # Mailbox and its domain must both be active (PostfixAdmin can disable either).
+  query = SELECT mailbox.username AS user, mailbox.password FROM mailbox JOIN domain ON domain.domain = mailbox.domain WHERE mailbox.username = '%{user | lower}' AND mailbox.active = true AND domain.active = true
+}
+userdb sql {
+  query = SELECT {{ mail_vmail_uid }} AS uid, {{ mail_vmail_gid }} AS gid FROM mailbox JOIN domain ON domain.domain = mailbox.domain WHERE mailbox.username = '%{user | lower}' AND mailbox.active = true AND domain.active = true
+  iterate_query = SELECT mailbox.username AS user FROM mailbox JOIN domain ON domain.domain = mailbox.domain WHERE mailbox.active = true AND domain.active = true
   fields {
-    uid = vmail
-    gid = vmail
     home = {{ mail_vmail_dir }}/%{user | domain}/%{user | username}
   }
 }
