@@ -7,7 +7,7 @@
 #              pvelabctl keeps the LXC template file and the VM template ID
 #              in sync with the host ("pvelabctl infra sync"). The node name
 #              is not declared: the only node of the host is used, or the
-#              one given per run (Deploy input pve_node, pvelabctl --node).
+#              one given per run (Deploy secret PVE_NODE, pvelabctl --node).
 ################################################################################
 
 # --- Proxmox host ---
