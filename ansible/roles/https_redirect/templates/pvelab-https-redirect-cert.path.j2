@@ -1,0 +1,12 @@
+# Managed by Ansible (role https_redirect)
+# Restarts the redirect when its certificate is renewed (deploy or
+# renew-certs), so port {{ https_redirect_tls_listen }} serves the new one. Only the
+# certificate is watched: it is written after the key, so both match.
+[Unit]
+Description=Watch the certificate of the HTTPS redirect
+
+[Path]
+PathChanged={{ https_redirect_cert_file }}
+
+[Install]
+WantedBy=multi-user.target

@@ -181,3 +181,4 @@
     name: https_redirect
   vars:
     https_redirect_port: "{{ grafana_port }}"
+    https_redirect_cert_dir: "{{ grafana_cert_dir }}"

@@ -73,3 +73,6 @@
     name: https_redirect
   vars:
     https_redirect_port: "{{ loki_http_port }}"
+    https_redirect_cert_dir: "{{ loki_cert_dir }}"
+    # Loki has no start page; /services lists the state of its modules.
+    https_redirect_root_path: /services

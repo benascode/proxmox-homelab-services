@@ -8,6 +8,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
@@ -404,6 +405,21 @@ func TestRedirectTarget(t *testing.T) {
 	if got := (Redirect{Port: 443, Names: []string{"mail.home.arpa"}}).Target("x", "/"); got != "https://mail.home.arpa/" {
 		t.Errorf("port 443: %q", got)
 	}
+	loki := Redirect{Port: 3100, Names: []string{"loki.home.arpa"}, RootPath: "/services"}
+	if got := loki.Target("loki.home.arpa", "/"); got != "https://loki.home.arpa:3100/services" {
+		t.Errorf("root path: %q", got)
+	}
+	if got := loki.Target("loki.home.arpa", "/ready"); got != "https://loki.home.arpa:3100/ready" {
+		t.Errorf("root path, other URI: %q", got)
+	}
+	if got := loki.Target("loki.home.arpa", "/?view=all"); got != "https://loki.home.arpa:3100/services?view=all" {
+		t.Errorf("root path with query: %q", got)
+	}
+	for _, bad := range []string{"services", "/a b", "/x%20y", "/x?y"} {
+		if err := (Redirect{Listen: ":0", Port: 3100, Names: []string{"loki.home.arpa"}, RootPath: bad}).Serve(t.Context()); err == nil || !strings.Contains(err.Error(), "root path") {
+			t.Errorf("root path %q: %v", bad, err)
+		}
+	}
 }
 
 func TestServedMatches(t *testing.T) {
@@ -431,5 +447,75 @@ func TestServedMatches(t *testing.T) {
 	}
 	if ok, err := ServedMatches(t.Context(), addr, other); err != nil || ok {
 		t.Errorf("other: %v %v", ok, err)
+	}
+}
+
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	return addr
+}
+
+func TestRedirectServeTLS(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(9), Subject: pkix.Name{CommonName: "grafana.home.arpa"},
+		DNSNames: []string{"grafana.home.arpa"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, _ := x509.MarshalPKCS8PrivateKey(key)
+	dir := t.TempDir()
+	certFile, keyFile := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+	_ = os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600)
+	_ = os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600)
+
+	plain, secure := freeAddr(t), freeAddr(t)
+	r := Redirect{Listen: plain, TLSListen: secure, CertFile: certFile, KeyFile: keyFile, Port: 3000, Names: []string{"grafana.home.arpa"}}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- r.Serve(ctx) }()
+
+	cert, _ := x509.ParseCertificate(der)
+	pool := x509.NewCertPool()
+	pool.AddCert(cert)
+	client := &http.Client{
+		Transport:     &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "grafana.home.arpa", MinVersion: tls.VersionTLS12}},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Timeout:       5 * time.Second,
+	}
+	for _, u := range []string{"http://" + plain + "/x", "https://" + secure + "/x"} {
+		var resp *http.Response
+		for range 50 { // wait until the listeners are up
+			if resp, err = client.Get(u); err == nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", u, err)
+		}
+		_ = resp.Body.Close()
+		if loc := resp.Header.Get("Location"); resp.StatusCode != http.StatusMovedPermanently || loc != "https://grafana.home.arpa:3000/x" {
+			t.Fatalf("%s: %d %q", u, resp.StatusCode, loc)
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	same := Redirect{Listen: freeAddr(t), TLSListen: ":443", CertFile: certFile, KeyFile: keyFile, Port: 443, Names: []string{"x"}}
+	if err := same.Serve(t.Context()); err == nil || !strings.Contains(err.Error(), "port of the UI") {
+		t.Fatalf("same port: %v", err)
 	}
 }

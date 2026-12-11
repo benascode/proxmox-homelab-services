@@ -19,12 +19,47 @@
     mode: "0644"
   notify: Restart the HTTPS redirect
 
+- name: Install the certificate watch of the redirect
+  ansible.builtin.template:
+    src: "pvelab-https-redirect-cert.{{ item }}.j2"
+    dest: "/etc/systemd/system/pvelab-https-redirect-cert.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [path, service]
+  when: https_redirect_tls_listen | length > 0
+  notify: Restart the HTTPS redirect
+
+# Without HTTPS the watch is not needed (removed if an earlier run set it up).
+- name: Stop the certificate watch of the redirect
+  ansible.builtin.systemd_service:
+    name: pvelab-https-redirect-cert.path
+    enabled: false
+    state: stopped
+  failed_when: false
+  when: https_redirect_tls_listen | length == 0
+
+- name: Remove the certificate watch of the redirect
+  ansible.builtin.file:
+    path: "/etc/systemd/system/pvelab-https-redirect-cert.{{ item }}"
+    state: absent
+  loop: [path, service]
+  when: https_redirect_tls_listen | length == 0
+  notify: Restart the HTTPS redirect
+
 - name: Enable and start the HTTPS redirect
   ansible.builtin.systemd_service:
     name: pvelab-https-redirect
     enabled: true
     state: started
     daemon_reload: true
+
+- name: Enable and start the certificate watch of the redirect
+  ansible.builtin.systemd_service:
+    name: pvelab-https-redirect-cert.path
+    enabled: true
+    state: started
+  when: https_redirect_tls_listen | length > 0
 
 - name: Apply the redirect changes
   ansible.builtin.meta: flush_handlers
@@ -39,4 +74,26 @@
   become: false
   failed_when: >-
     https_redirect_check.status != 301 or
-    not https_redirect_check.location.startswith('https://' ~ ansible_host ~ (':' ~ https_redirect_port if https_redirect_port | int != 443 else '') ~ '/')
+    https_redirect_check.location != 'https://' ~ ansible_host
+      ~ (':' ~ https_redirect_port if https_redirect_port | int != 443 else '')
+      ~ (https_redirect_root_path or '/')
+
+# Checked from the runner against the lab root CA: also proves that the
+# redirect serves the full chain.
+- name: Check the HTTPS redirect
+  ansible.builtin.uri:
+    url: "https://{{ ansible_host }}{{ '' if https_redirect_tls_listen.endswith(':443') else https_redirect_tls_listen }}/"
+    ca_path: "{{ pki_root_ca_local }}"
+    follow_redirects: none
+    status_code: [301]
+  register: https_redirect_tls_check
+  delegate_to: localhost
+  become: false
+  retries: 5
+  delay: 3
+  until: >-
+    https_redirect_tls_check.status == 301 and
+    https_redirect_tls_check.location == 'https://' ~ ansible_host
+      ~ (':' ~ https_redirect_port if https_redirect_port | int != 443 else '')
+      ~ (https_redirect_root_path or '/')
+  when: https_redirect_tls_listen | length > 0

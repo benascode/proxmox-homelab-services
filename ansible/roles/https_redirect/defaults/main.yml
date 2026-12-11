@@ -4,6 +4,17 @@
 # browser is enough. The caller sets https_redirect_port.
 https_redirect_port: 443
 https_redirect_listen: ":80"
+# Target of a request for "/" for a service without a start page (Loki).
+https_redirect_root_path: ""
+# Also answer HTTPS here (browsers try https://<name>/ first) with the
+# lab certificate of the host (set by the caller); empty disables it, and
+# so does a UI that owns port 443 itself.
+https_redirect_tls_listen: "{{ ':443' if https_redirect_port | int != 443 else '' }}"
+https_redirect_cert_dir: /etc/ssl/homelab
+https_redirect_cert_file: "{{ https_redirect_cert_dir }}/cert.pem"  # full chain, written after the key
+https_redirect_key_file: "{{ https_redirect_cert_dir }}/key.pem"
+# Minimum TLS version of the HTTPS redirect ("1.2" or "1.3", as the UI).
+https_redirect_tls_min: "1.2"
 # Names the redirect keeps (Host header, all in the certificate); any
 # other host, e.g. a short name without domain, goes to the first one.
 https_redirect_names: >-
