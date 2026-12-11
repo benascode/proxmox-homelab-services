@@ -104,7 +104,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go/go.mod
-          cache-dependency-path: go/go.sum
+          # The self-hosted runner keeps ~/go between runs; restoring the
+          # Actions cache over the read-only module files only fails.
+          cache: false
       - name: Build pvelabctl
         # Static: Ansible copies it to the guests ("pvelabctl guest").
         env:
