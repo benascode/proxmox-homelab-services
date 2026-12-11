@@ -11,6 +11,16 @@
     name: "{{ base_packages }}"
     state: present
 
+# sshd -t (validate below) needs it; with socket activation it only
+# exists while ssh.service runs.
+- name: Create the runtime directory of sshd
+  ansible.builtin.file:
+    path: /run/sshd
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Harden the SSH server
   ansible.builtin.template:
     src: sshd-hardening.conf.j2
