@@ -56,3 +56,4 @@
     name: https_redirect
   vars:
     https_redirect_port: "{{ mimir_http_port }}"
+    https_redirect_cert_dir: "{{ mimir_cert_dir }}"

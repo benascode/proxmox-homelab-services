@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -30,16 +31,31 @@ func (a *app) guestCommand() *cobra.Command {
 	}
 	wait.Flags().DurationVar(&timeout, "timeout", 2*time.Minute, "give up after this time")
 	var rd guest.Redirect
+	var tlsMin string
 	redirect := &cobra.Command{
 		Use:   "redirect",
 		Short: "Redirect plain HTTP to the HTTPS port of the web UI (systemd service)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			switch tlsMin {
+			case "1.2":
+				rd.TLSMin = tls.VersionTLS12
+			case "1.3":
+				rd.TLSMin = tls.VersionTLS13
+			default:
+				return fmt.Errorf("--tls-min %q: want 1.2 or 1.3", tlsMin)
+			}
 			return rd.Serve(cmd.Context())
 		},
 	}
+	redirect.Flags().StringVar(&tlsMin, "tls-min", "1.2", "minimum TLS version of --tls-listen (1.2 or 1.3)")
 	redirect.Flags().StringVar(&rd.Listen, "listen", ":80", "address to listen on")
+	redirect.Flags().StringVar(&rd.TLSListen, "tls-listen", "", "also redirect HTTPS on this address (e.g. :443), with --cert and --key")
+	redirect.Flags().StringVar(&rd.CertFile, "cert", "", "certificate chain (PEM) for --tls-listen")
+	redirect.Flags().StringVar(&rd.KeyFile, "key", "", "private key (PEM) for --tls-listen")
+	redirect.MarkFlagsRequiredTogether("tls-listen", "cert", "key")
 	redirect.Flags().IntVar(&rd.Port, "port", 443, "HTTPS port of the web UI")
+	redirect.Flags().StringVar(&rd.RootPath, "root-path", "", "redirect a request for / to this path (for a service without a start page)")
 	redirect.Flags().StringSliceVar(&rd.Names, "name", nil, "host name or address of the UI (repeatable; the first is used for unknown hosts)")
 	_ = redirect.MarkFlagRequired("name")
 	cmd.AddCommand(a.guestVaultCommand(), a.guestCertCommand(), a.guestKeystoreCommand(), wait, redirect)

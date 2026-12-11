@@ -1,0 +1,7 @@
+# Managed by Ansible (role https_redirect)
+[Unit]
+Description=Restart the HTTPS redirect for a renewed certificate
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl try-restart pvelab-https-redirect.service

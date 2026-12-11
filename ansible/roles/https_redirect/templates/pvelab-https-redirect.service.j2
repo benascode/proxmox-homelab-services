@@ -6,7 +6,13 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart={{ pvelabctl_path }} guest redirect --listen={{ https_redirect_listen }} --port={{ https_redirect_port }}{% for n in https_redirect_names | unique %} --name={{ n }}{% endfor %}
+{% if https_redirect_tls_listen %}
+# The key reaches the dynamic user as a credential (copied by systemd at
+# start); pvelab-https-redirect-cert.path restarts the service on renewal.
+LoadCredential=cert.pem:{{ https_redirect_cert_file }}
+LoadCredential=key.pem:{{ https_redirect_key_file }}
+{% endif %}
+ExecStart={{ pvelabctl_path }} guest redirect --listen={{ https_redirect_listen }} --port={{ https_redirect_port }}{% if https_redirect_root_path %} --root-path={{ https_redirect_root_path }}{% endif %}{% if https_redirect_tls_listen %} --tls-listen={{ https_redirect_tls_listen }} --tls-min={{ https_redirect_tls_min }} --cert=%d/cert.pem --key=%d/key.pem{% endif %}{% for n in https_redirect_names | unique %} --name={{ n }}{% endfor %}
 
 DynamicUser=yes
 AmbientCapabilities=CAP_NET_BIND_SERVICE

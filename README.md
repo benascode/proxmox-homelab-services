@@ -77,8 +77,10 @@ from environment secrets; the repository only holds examples (see
   `<hostname>.home.arpa` plus service names such as `grafana.home.arpa`,
   `vault.home.arpa` or `mail.home.arpa` (`dns_names` in
   `config/infrastructure.yml`, synced through the API on every deploy);
-  the names are in the certificates, and `http://grafana.home.arpa` (or
-  just `grafana`) in a browser redirects to the HTTPS port of the UI.
+  the names are in the certificates, and `grafana.home.arpa` in a
+  browser, with `http://` or `https://`, redirects to the HTTPS port of
+  the UI (the short name `grafana` works with `http://` only: it is not
+  in the certificate).
 - **Desktop client**: debian-vm gets XFCE, Firefox ESR and xrdp; RDP via
   the WAN port forward 3389 gives a browser inside the LAN.
 - **Docker Swarm with Portainer CE**: a manager and a worker LXC get Docker
@@ -457,7 +459,8 @@ production → Stop*. Certificate renewal: a pipeline schedule on `main`
   cloud-init and send `home.arpa` to the gateway (systemd-resolved).
 - **Web interfaces** (all HTTPS with a Vault certificate; Firefox on
   debian-vm trusts the root CA through an enterprise policy). Typing the
-  name is enough: `http://<name>.home.arpa` (port 80) redirects to the
+  name is enough: `http://<name>.home.arpa` (port 80) and
+  `https://<name>.home.arpa` (port 443, lab certificate) redirect to the
   HTTPS URL below. The names resolve for every client that uses OPNsense
   as DNS server (`10.10.10.1` in the LAN, `10.10.20.1` in the DMZ; all
   guests do).
@@ -471,7 +474,7 @@ production → Stop*. Certificate renewal: a pipeline schedule on `main`
   | Headlamp | `https://headlamp.home.arpa:30080` (every k8s node) | LAN |
   | Vault | `https://vault.home.arpa:8200` | LAN |
   | UniFi | `https://unifi.home.arpa:8443` | LAN |
-  | Mimir, Loki (API, status pages) | `https://mimir.home.arpa:9009`, `https://loki.home.arpa:3100` | LAN, Grafana |
+  | Mimir, Loki (API, status pages) | `https://mimir.home.arpa:9009`, `https://loki.home.arpa:3100/services` (Loki has no start page; `loki.home.arpa` leads there) | LAN, Grafana |
   | OPNsense | `https://opnsense.home.arpa` | LAN |
 
   Every guest also answers as `<hostname>.home.arpa` (e.g.
@@ -646,10 +649,12 @@ production → Stop*. Certificate renewal: a pipeline schedule on `main`
   (pkgs.k8s.io), containerd, Helm (checksum verified), Cilium and Headlamp
   are pinned as well. Docker is installed
   from its apt repository, not with the `get.docker.com` script.
-- The HTTP redirects (`pvelabctl guest redirect`, port 80) run as a
+- The redirects (`pvelabctl guest redirect`, ports 80 and 443) run as a
   dynamic systemd user with only `CAP_NET_BIND_SERVICE`; they only send a
   redirect to one of the host's own names, never to a host taken from the
-  request.
+  request. The certificate key reaches them as a systemd credential
+  (`LoadCredential`), not through file permissions; a path unit restarts
+  them when the certificate is renewed.
 - Hardening (oriented on the CIS Debian benchmark and DISA STIG, as far
   as it fits a lab):
   - SSH on every guest: keys only, no X11/agent/TCP forwarding, 4 auth
@@ -659,9 +664,8 @@ production → Stop*. Certificate renewal: a pipeline schedule on `main`
     (containers share the host kernel).
   - Daily Debian security updates (`unattended-upgrades`; pinned and held
     packages are left alone, no automatic reboot).
-  - TLS 1.2 or newer on every service (Vault TLS 1.3), HSTS on the web
-    interfaces on port 443 (not on services with their own port: HSTS
-    would turn the port-80 redirect into a request to port 443), Grafana
+  - TLS 1.2 or newer on every service (Vault TLS 1.3), HSTS on nginx and
+    PostfixAdmin (the interfaces on port 443), Grafana
     with secure cookies, CSP, no sign-up, anonymous
     access, gravatar, telemetry or external snapshots; Postfix without
     `VRFY`, HELO required, SASL only over TLS; PHP without

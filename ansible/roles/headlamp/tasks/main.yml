@@ -76,3 +76,4 @@
     name: https_redirect
   vars:
     https_redirect_port: "{{ headlamp_node_port }}"
+    https_redirect_cert_dir: "{{ headlamp_cert_dir }}"

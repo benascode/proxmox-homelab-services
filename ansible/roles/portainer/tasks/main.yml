@@ -114,3 +114,4 @@
     name: https_redirect
   vars:
     https_redirect_port: "{{ portainer_https_port }}"
+    https_redirect_cert_dir: "{{ portainer_cert_dir }}"
