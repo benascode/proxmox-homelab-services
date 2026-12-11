@@ -1,0 +1,12 @@
+---
+# Plain HTTP (port 80) answers with a redirect to the HTTPS port of the
+# web UI on this host, so http://<name>.<pki_domain> (or just <name>) in a
+# browser is enough. The caller sets https_redirect_port.
+https_redirect_port: 443
+https_redirect_listen: ":80"
+# Names the redirect keeps (Host header, all in the certificate); any
+# other host, e.g. a short name without domain, goes to the first one.
+https_redirect_names: >-
+  {{ (dns_names | default([]) + [inventory_hostname])
+     | map('regex_replace', '$', '.' ~ pki_domain) | list
+     + [ansible_host] }}

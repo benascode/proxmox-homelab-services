@@ -44,12 +44,12 @@ resource "proxmox_virtual_environment_container" "ct" {
       }
     }
 
-    # Optional "dns" list; otherwise the host's resolver settings apply.
-    dynamic "dns" {
-      for_each = lookup(each.value, "dns", null) == null ? [] : [each.value.dns]
-      content {
-        servers = dns.value
-      }
+    # Resolver: the gateway (Unbound on OPNsense knows the lab names) unless
+    # the declaration lists "dns"; search domain network.domain. A change
+    # restarts the container once.
+    dns {
+      domain  = local.dns_domain
+      servers = lookup(each.value, "dns", [each.value.gw])
     }
   }
 

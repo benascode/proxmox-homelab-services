@@ -1,0 +1,63 @@
+---
+# Runs on the Vault container (issues the certificate there); the API
+# calls run on the runner. The runner authenticates the firewall before
+# it sends the credentials: lab chain, or the initial certificate whose
+# key derives from the API secret (pvelabctl opnsense).
+- name: Check the OPNsense API credentials
+  ansible.builtin.assert:
+    that:
+      - opnsense_cert_api_key | length > 0
+      - opnsense_cert_api_secret | length > 0
+      - opnsense_cert_pvelabctl | length > 0
+    fail_msg: OPNSENSE_API_KEY, OPNSENSE_API_SECRET and PVELABCTL must be set
+    quiet: true
+  no_log: true
+
+- name: Check the web GUI certificate
+  ansible.builtin.command:
+    argv: "{{ [opnsense_cert_pvelabctl, 'opnsense', 'webgui-cert-check', '--url=' ~ opnsense_cert_url,
+               '--ca=' ~ pki_root_ca_local, '--renew-before=' ~ opnsense_cert_renew_before]
+              + (opnsense_cert_ip_sans | map('regex_replace', '^', '--ip=') | list)
+              + (opnsense_cert_alt_names | map('regex_replace', '^', '--name=') | list) }}"
+  environment:
+    OPNSENSE_API_KEY: "{{ opnsense_cert_api_key }}"
+    OPNSENSE_API_SECRET: "{{ opnsense_cert_api_secret }}"
+  delegate_to: localhost
+  become: false
+  register: opnsense_cert_check
+  changed_when: false
+  failed_when: false
+
+- name: Replace the web GUI certificate
+  when: opnsense_cert_check.rc != 0
+  block:
+    - name: Show why the certificate is replaced
+      ansible.builtin.debug:
+        msg: "{{ opnsense_cert_check.stderr_lines | default([]) | last | default('check failed') }}"
+
+    - name: Request the certificate from Vault
+      ansible.builtin.command:
+        argv: ["{{ pvelabctl_path }}", guest, vault, issue, "--addr={{ vault_local_url }}", "--init-file={{ vault_init_file }}"]
+        stdin: >-
+          {{ {'common_name': opnsense_cert_common_name,
+              'alt_names': opnsense_cert_alt_names | join(','),
+              'ip_sans': opnsense_cert_ip_sans | join(','),
+              'ttl': opnsense_cert_ttl} | to_json }}
+      register: opnsense_cert_response
+      changed_when: true
+      no_log: true
+
+    - name: Install the certificate through the API
+      ansible.builtin.command:
+        argv: "{{ [opnsense_cert_pvelabctl, 'opnsense', 'webgui-cert-install', '--url=' ~ opnsense_cert_url,
+                   '--ca=' ~ pki_root_ca_local]
+                  + (opnsense_cert_ip_sans | map('regex_replace', '^', '--ip=') | list)
+              + (opnsense_cert_alt_names | map('regex_replace', '^', '--name=') | list) }}"
+        stdin: "{{ opnsense_cert_response.stdout }}"
+      environment:
+        OPNSENSE_API_KEY: "{{ opnsense_cert_api_key }}"
+        OPNSENSE_API_SECRET: "{{ opnsense_cert_api_secret }}"
+      delegate_to: localhost
+      become: false
+      changed_when: true
+      no_log: true

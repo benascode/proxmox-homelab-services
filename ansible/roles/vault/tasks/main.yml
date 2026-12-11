@@ -73,6 +73,7 @@
       Type=oneshot
       RemainAfterExit=yes
       ExecStart={{ pvelabctl_path }} guest vault unseal --addr={{ vault_local_url }} --init-file={{ vault_init_file }}
+      {{ pvelab_unit_hardening | indent(6) }}
 
       [Install]
       WantedBy=vault.service
@@ -155,6 +156,16 @@
 - name: Issue the listener certificate of Vault
   ansible.builtin.include_tasks: cert.yml
 
+# Created here: the sandboxed snapshot service cannot create it under
+# the read-only /var/backups.
+- name: Create the snapshot directory
+  ansible.builtin.file:
+    path: "{{ vault_backup_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
 - name: Deploy the snapshot service and timer
   ansible.builtin.copy:
     dest: "/etc/systemd/system/vault-snapshot.{{ item.unit }}"
@@ -173,6 +184,8 @@
         [Service]
         Type=oneshot
         ExecStart={{ pvelabctl_path }} guest vault snapshot --addr={{ vault_local_url }} --init-file={{ vault_init_file }} --dir={{ vault_backup_dir }} --keep-days={{ vault_backup_keep_days }}
+        ReadWritePaths={{ vault_backup_dir }}
+        {{ pvelab_unit_hardening | indent(8) }}
     - unit: timer
       content: |
         # Managed by Ansible (role vault)
@@ -207,3 +220,10 @@
   until: vault_health.status == 200
   retries: 12
   delay: 5
+
+# http://<name>.{{ pki_domain }} in a browser lands on the HTTPS port.
+- name: Redirect HTTP to the HTTPS port of the web interface
+  ansible.builtin.include_role:
+    name: https_redirect
+  vars:
+    https_redirect_port: "{{ vault_port }}"

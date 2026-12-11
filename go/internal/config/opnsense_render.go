@@ -3,7 +3,6 @@ package config
 import (
 	"bytes"
 	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -20,6 +19,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/benascode/proxmox-homelab-services/go/internal/opnsense"
 )
 
 // Environment variables with the installation-specific OPNsense values.
@@ -38,6 +39,8 @@ type OPNsenseValues struct {
 	WANPrefix    int    // prefix length of the WAN network
 	WANGateway   string // upstream gateway
 	RootPassword string // web GUI / console password of root
+	APIKey       string // API key of root (Ansible replaces the GUI certificate)
+	APISecret    string // its secret; also derives the initial GUI key
 }
 
 // OPNsenseValuesFromEnv reads the values; all problems are reported at once.
@@ -46,6 +49,8 @@ func OPNsenseValuesFromEnv() (OPNsenseValues, error) {
 		WANAddress:   strings.TrimSpace(os.Getenv(EnvOPNsenseWANAddress)),
 		WANGateway:   strings.TrimSpace(os.Getenv(EnvOPNsenseWANGateway)),
 		RootPassword: os.Getenv(EnvOPNsenseRootPassword),
+		APIKey:       strings.TrimSpace(os.Getenv(opnsense.EnvAPIKey)),
+		APISecret:    os.Getenv(opnsense.EnvAPISecret),
 		WANPrefix:    24,
 	}
 	var errs []error
@@ -87,14 +92,18 @@ func (v OPNsenseValues) Validate() error {
 	if len(v.RootPassword) > 72 {
 		errs = append(errs, fmt.Errorf("%s must have at most 72 bytes (bcrypt)", EnvOPNsenseRootPassword))
 	}
+	if err := errors.Join(opnsense.ValidateAPICredentials(v.APIKey, v.APISecret), opnsense.ValidateRenderSecret(v.APISecret)); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
 }
 
 var placeholderRE = regexp.MustCompile(`@[A-Z][A-Z_]+@`)
 
 // RenderOPNsense fills the placeholders: WAN address, prefix and gateway,
-// the bcrypt hash of the root password and a new self-signed web GUI
-// certificate (ECDSA P-256, valid two years). Unknown or leftover
+// the bcrypt hashes of the root password and the API secret, the API key
+// and the initial self-signed web GUI certificate (ECDSA P-256 with the
+// key derived from the API secret, valid two years). Unknown or leftover
 // placeholders are an error.
 func RenderOPNsense(xml []byte, v OPNsenseValues, hostname string) ([]byte, error) {
 	if err := v.Validate(); err != nil {
@@ -104,7 +113,15 @@ func RenderOPNsense(xml []byte, v OPNsenseValues, hostname string) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
-	crt, key, err := selfSignedCert(hostname)
+	apiHash, err := bcrypt.GenerateFromPassword([]byte(v.APISecret), 11)
+	if err != nil {
+		return nil, err
+	}
+	guiKey, err := opnsense.DeriveWebGUIKey(v.APISecret)
+	if err != nil {
+		return nil, err
+	}
+	crt, key, err := selfSignedCert(hostname, guiKey)
 	if err != nil {
 		return nil, err
 	}
@@ -114,6 +131,8 @@ func RenderOPNsense(xml []byte, v OPNsenseValues, hostname string) ([]byte, erro
 		"@WAN_GATEWAY@": v.WANGateway,
 		// OPNsense (PHP) writes $2y$; the algorithm is the same as $2a$.
 		"@ROOT_PASSWORD_HASH@": "$2y$" + strings.TrimPrefix(string(hash), "$2a$"),
+		"@API_KEY@":            v.APIKey,
+		"@API_SECRET_HASH@":    "$2y$" + strings.TrimPrefix(string(apiHash), "$2a$"),
 		"@WEBGUI_CRT@":         base64.StdEncoding.EncodeToString(crt),
 		"@WEBGUI_PRV@":         base64.StdEncoding.EncodeToString(key),
 	}
@@ -134,11 +153,7 @@ func RenderOPNsense(xml []byte, v OPNsenseValues, hostname string) ([]byte, erro
 	return out, nil
 }
 
-func selfSignedCert(hostname string) (crtPEM, keyPEM []byte, err error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, nil, err
-	}
+func selfSignedCert(hostname string, key *ecdsa.PrivateKey) (crtPEM, keyPEM []byte, err error) {
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
 	if err != nil {
 		return nil, nil, err

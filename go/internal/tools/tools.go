@@ -58,11 +58,11 @@ var Pinned = []Tool{
 		Member: "tflint", VersionArgs: []string{"--version"},
 	},
 	{
-		Name: "golangci-lint", Version: "2.15.0", Dev: true,
+		Name: "golangci-lint", Version: "2.16.0", Dev: true,
 		URL: "https://github.com/golangci/golangci-lint/releases/download/v{version}/golangci-lint-{version}-linux-{arch}.tar.gz",
 		SHA256: map[string]string{
-			"amd64": "9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea",
-			"arm64": "b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998",
+			"amd64": "9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758",
+			"arm64": "528fd13315d32c624407cbd1f8e0193cbb469c3911ff5c998fbc5a40091e1066",
 		},
 		Member: "golangci-lint-{version}-linux-{arch}/golangci-lint", VersionArgs: []string{"version"},
 	},

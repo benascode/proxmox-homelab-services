@@ -1,0 +1,16 @@
+---
+# Server certificate for the HTTP API (HTTPS); Loki restarts (handler) on
+# renewal. Also run on its own by playbooks/renew-certs.yml.
+- name: Issue the server certificate
+  ansible.builtin.include_role:
+    name: pki_cert
+  vars:
+    pki_cert_dir: "{{ loki_cert_dir }}"
+    pki_cert_group: loki
+
+- name: Queue a restart for a new certificate
+  ansible.builtin.debug:
+    msg: new server certificate
+  changed_when: true
+  when: pki_cert_issued is defined and pki_cert_issued is changed
+  notify: Restart Loki

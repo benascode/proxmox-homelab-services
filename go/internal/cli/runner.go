@@ -13,10 +13,10 @@ import (
 
 // Pinned runner and toolchain releases (checksums from the release pages).
 const (
-	ghRunnerVersion = "2.338.2"
-	ghRunnerSHA256  = "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
-	goVersion       = "1.27.4"
-	goSHA256        = "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
+	ghRunnerVersion = "2.339.0"
+	ghRunnerSHA256  = "f0838d46be1acab720e7d01fdb60ff7b3b5b6c763c3de9d045aadfcbbb4a1599"
+	goVersion       = "1.27.5"
+	goSHA256        = "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
 	defaultRepoURL  = "https://github.com/benascode/proxmox-homelab-services"
 )
 

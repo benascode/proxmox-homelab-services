@@ -5,19 +5,20 @@
 locals {
   # Every guest is in the groups listed under "groups" in the declaration;
   # containers connect as root, VMs as the cloud-init user with sudo.
+  # dns_names (extra DNS names) end up in the certificates.
   inventory_hosts = merge(
     {
       for key, ct in proxmox_virtual_environment_container.ct : ct.initialization[0].hostname => {
         address = split("/", local.containers[key].ip_address)[0]
         groups  = lookup(local.containers[key], "groups", [])
-        vars    = { ansible_user = "root" }
+        vars    = { ansible_user = "root", dns_names = lookup(local.containers[key], "dns_names", []) }
       }
     },
     {
       for key, vm in proxmox_virtual_environment_vm.vm : vm.name => {
         address = split("/", local.virtual_machines[key].ip_address)[0]
         groups  = lookup(local.virtual_machines[key], "groups", [])
-        vars    = { ansible_user = local.vm_user, ansible_become = true }
+        vars    = { ansible_user = local.vm_user, ansible_become = true, dns_names = lookup(local.virtual_machines[key], "dns_names", []) }
       }
     },
   )
@@ -27,6 +28,7 @@ locals {
   inventory = {
     all = {
       vars = {
+        dns_domain                   = local.dns_domain
         ansible_ssh_private_key_file = var.ansible_ssh_key_file
         ansible_python_interpreter   = "/usr/bin/python3"
         # Trust on first use per guest; known_hosts.tf forgets the key of a

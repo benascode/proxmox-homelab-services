@@ -1,11 +1,57 @@
 ---
-- name: Install Nginx
-  ansible.builtin.apt:
-    name: "{{ nginx_package }}"
-    state: present
+- name: Install nginx
+  ansible.builtin.include_tasks: install.yml
 
-- name: Enable and start Nginx
+- name: Issue the server certificate
+  ansible.builtin.include_tasks: cert.yml
+
+- name: Create the web root
+  ansible.builtin.file:
+    path: "{{ nginx_root }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Only when there is no index.html yet (never overwrites a site).
+- name: Add a start page to an empty web root
+  ansible.builtin.copy:
+    dest: "{{ nginx_root }}/index.html"
+    content: |
+      <!DOCTYPE html>
+      <html lang="en"><head><meta charset="utf-8"><title>{{ inventory_hostname }}</title></head>
+      <body><h1>{{ inventory_hostname }}</h1><p>nginx of the homelab (HTTPS, lab PKI).</p></body></html>
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+
+- name: Deploy the site (HTTPS, port 80 redirects)
+  ansible.builtin.template:
+    src: site.conf.j2
+    dest: /etc/nginx/conf.d/site.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx
+
+- name: Enable and start nginx
   ansible.builtin.systemd_service:
     name: nginx
     state: started
     enabled: true
+
+- name: Apply the configuration
+  ansible.builtin.meta: flush_handlers
+
+# Checked from the runner against the lab root CA: proves the chain.
+- name: Check the site over HTTPS
+  ansible.builtin.uri:
+    url: "https://{{ ansible_host }}/"
+    ca_path: "{{ pki_root_ca_local }}"
+  delegate_to: localhost
+  become: false
+  register: nginx_status
+  until: nginx_status.status == 200
+  retries: 12
+  delay: 5

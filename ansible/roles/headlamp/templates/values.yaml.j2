@@ -1,0 +1,18 @@
+# {{ ansible_managed }}
+# Helm values of Headlamp {{ headlamp_version }}.
+service:
+  type: NodePort
+  nodePort: {{ headlamp_node_port }}
+config:
+  tlsCertPath: /headlamp-cert/tls.crt
+  tlsKeyPath: /headlamp-cert/tls.key
+volumes:
+  - name: headlamp-cert
+    secret:
+      secretName: {{ headlamp_tls_secret }}
+volumeMounts:
+  - name: headlamp-cert
+    mountPath: /headlamp-cert
+    readOnly: true
+probes:
+  scheme: HTTPS

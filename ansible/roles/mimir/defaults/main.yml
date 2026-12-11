@@ -1,7 +1,9 @@
 ---
 # Pinned package version (apt.grafana.com).
-mimir_version: "3.2.6"
+mimir_version: "3.2.7"
 mimir_grpc_port: 9095
 mimir_data_dir: /var/lib/mimir
 # How long metrics are kept.
 mimir_retention: 30d
+# HTTPS (lab certificate) on the HTTP port.
+mimir_cert_dir: /etc/ssl/homelab

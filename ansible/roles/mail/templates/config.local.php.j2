@@ -1,0 +1,37 @@
+<?php
+// {{ ansible_managed }}
+// Overrides of config.inc.php (PostfixAdmin {{ mail_postfixadmin_version }}).
+$CONF['configured'] = true;
+
+// Local socket, peer authentication as "{{ mail_db_name }}" (no password).
+$CONF['database_type'] = 'pgsql';
+$CONF['database_host'] = '/var/run/postgresql';
+$CONF['database_user'] = '{{ mail_db_name }}';
+$CONF['database_password'] = '';
+$CONF['database_name'] = '{{ mail_db_name }}';
+
+// Hashes in Dovecot's format, read as is by its passdb sql.
+$CONF['encrypt'] = 'dovecot:ARGON2ID';
+$CONF['dovecotpw'] = '/usr/bin/doveadm -O pw';
+$CONF['password_validation'] = array('/.{12}/' => 'password_too_short 12');
+
+// setup.php is blocked in nginx; Ansible creates the superadmin.
+$CONF['setup_password'] = '';
+
+$CONF['admin_email'] = '{{ mail_user }}@{{ mail_domain }}';
+$CONF['smtp_server'] = 'localhost';
+$CONF['default_aliases'] = array(
+{% for alias in ['abuse', 'hostmaster', 'postmaster', 'webmaster'] %}
+    '{{ alias }}' => '{{ mail_user }}@{{ mail_domain }}',
+{% endfor %}
+);
+// Mail directories <domain>/<user>/ below {{ mail_vmail_dir }}.
+$CONF['domain_path'] = 'YES';
+$CONF['domain_in_mailbox'] = 'NO';
+
+// Lab domains (home.arpa) have no public DNS.
+$CONF['emailcheck_resolve_domain'] = 'NO';
+// Features without the services behind them.
+$CONF['vacation'] = 'NO';
+$CONF['fetchmail'] = 'NO';
+$CONF['show_footer_text'] = 'NO';

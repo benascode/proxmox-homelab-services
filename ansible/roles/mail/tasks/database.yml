@@ -1,0 +1,54 @@
+---
+# Database for PostfixAdmin, Postfix and Dovecot: local socket only,
+# peer authentication with the user map "mail" (no passwords).
+- name: Map the system users to the database roles
+  ansible.builtin.blockinfile:
+    path: /etc/postgresql/{{ mail_postgresql_version }}/main/pg_ident.conf
+    marker: "# {mark} ANSIBLE MANAGED: mail"
+    block: |
+      mail  www-data  {{ mail_db_name }}
+      mail  postfix   {{ mail_db_router }}
+      mail  dovecot   {{ mail_db_auth }}
+  notify: Restart PostgreSQL
+
+# After the line of the postgres superuser, before the catch-all lines.
+- name: Allow the mapped users on the mail database
+  ansible.builtin.lineinfile:
+    path: /etc/postgresql/{{ mail_postgresql_version }}/main/pg_hba.conf
+    regexp: '^local\s+{{ mail_db_name }}\s'
+    line: "local   {{ mail_db_name }}    all                                     peer map=mail"
+    insertafter: '^local\s+all\s+postgres\s+peer'
+    firstmatch: true
+  notify: Restart PostgreSQL
+
+- name: Start PostgreSQL
+  ansible.builtin.systemd_service:
+    name: postgresql@{{ mail_postgresql_version }}-main
+    state: started
+    enabled: true
+
+- name: Apply the authentication settings
+  ansible.builtin.meta: flush_handlers
+
+- name: Check the database roles and the database
+  ansible.builtin.command:
+    argv: [runuser, -u, postgres, --, psql, -qtA, -c, "{{ mail_db_check_sql }}"]
+  vars:
+    mail_db_check_sql: >-
+      SELECT (SELECT count(*) FROM pg_roles WHERE rolname IN ('{{ mail_db_name }}', '{{ mail_db_router }}', '{{ mail_db_auth }}'))
+      + (SELECT count(*) FROM pg_database WHERE datname = '{{ mail_db_name }}')
+  register: mail_db_check
+  changed_when: false
+
+# psql reads the statements from stdin; \gexec runs each generated
+# statement, so only missing objects are created.
+- name: Create the database roles and the database
+  ansible.builtin.command:
+    argv: [runuser, -u, postgres, --, psql, -v, ON_ERROR_STOP=1, -qtA]
+    stdin: |
+      SELECT 'CREATE ROLE {{ mail_db_name }} LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{{ mail_db_name }}') \gexec
+      SELECT 'CREATE ROLE {{ mail_db_router }} LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{{ mail_db_router }}') \gexec
+      SELECT 'CREATE ROLE {{ mail_db_auth }} LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{{ mail_db_auth }}') \gexec
+      SELECT 'CREATE DATABASE {{ mail_db_name }} OWNER {{ mail_db_name }} ENCODING ''UTF8'' TEMPLATE template0' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{{ mail_db_name }}') \gexec
+  when: mail_db_check.stdout != '4'
+  changed_when: true

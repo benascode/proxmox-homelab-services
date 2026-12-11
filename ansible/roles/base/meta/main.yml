@@ -1,7 +1,7 @@
 ---
 galaxy_info:
   author: Ben Schwarz
-  description: "Base packages and upgrades for all lab guests"
+  description: "Base packages, upgrades and the lab DNS resolver for all lab guests"
   license: MIT
   min_ansible_version: "2.18"
   platforms:

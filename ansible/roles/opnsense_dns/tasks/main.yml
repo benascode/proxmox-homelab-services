@@ -1,0 +1,28 @@
+---
+# Runs on the runner (localhost); the client authenticates the firewall
+# like role opnsense_cert before it sends the credentials.
+- name: Check the OPNsense API credentials for the DNS names
+  ansible.builtin.assert:
+    that:
+      - opnsense_dns_api_key | length > 0
+      - opnsense_dns_api_secret | length > 0
+      - opnsense_dns_pvelabctl | length > 0
+    fail_msg: OPNSENSE_API_KEY, OPNSENSE_API_SECRET and PVELABCTL must be set
+    quiet: true
+  no_log: true
+
+- name: Sync the lab DNS names into Unbound
+  ansible.builtin.command:
+    argv:
+      - "{{ opnsense_dns_pvelabctl }}"
+      - --config={{ opnsense_dns_declaration }}
+      - opnsense
+      - dns-sync
+      - --url={{ opnsense_dns_url }}
+      - --ca={{ pki_root_ca_local }}
+      - --ip={{ opnsense_lan_address }}
+  environment:
+    OPNSENSE_API_KEY: "{{ opnsense_dns_api_key }}"
+    OPNSENSE_API_SECRET: "{{ opnsense_dns_api_secret }}"
+  register: opnsense_dns_sync
+  changed_when: "'dns-sync: changed' in opnsense_dns_sync.stdout"

@@ -2,7 +2,7 @@
 kubernetes_control_plane_endpoint: "{{ inventory_hostname }}:6443"
 
 # Helm (get.helm.sh, checksum verified) and the Cilium chart, pinned.
-kubernetes_control_plane_helm_version: "4.3.2"
-kubernetes_control_plane_helm_sha256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
+kubernetes_control_plane_helm_version: "4.3.3"
+kubernetes_control_plane_helm_sha256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
 kubernetes_control_plane_cilium_version: "1.20.5"
 kubernetes_control_plane_cilium_repo: https://helm.cilium.io/

@@ -1,2 +1,12 @@
 ---
-nginx_package: nginx
+# nginx mainline from nginx.org, pinned (Debian 13 ships 1.26). The mail
+# role installs it the same way for PostfixAdmin (tasks_from: install.yml).
+nginx_version: "1.31.11-1~trixie"
+nginx_repo_url: https://nginx.org/packages/mainline/debian
+nginx_repo_key_url: https://nginx.org/keys/nginx_signing.key
+# HTTPS only: port 80 redirects to 443 (certificate of the lab PKI).
+nginx_cert_dir: /etc/ssl/homelab
+# Debian's web root: content of an earlier Debian nginx stays served.
+# sites-available/sites-enabled of the Debian package are kept but not
+# included by the nginx.org configuration (move own sites to conf.d).
+nginx_root: /var/www/html

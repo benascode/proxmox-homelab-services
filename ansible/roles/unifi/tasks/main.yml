@@ -84,3 +84,10 @@
   until: unifi_status.status == 200
   retries: 60
   delay: 10
+
+# http://<name>.{{ pki_domain }} in a browser lands on the HTTPS port.
+- name: Redirect HTTP to the HTTPS port of the web interface
+  ansible.builtin.include_role:
+    name: https_redirect
+  vars:
+    https_redirect_port: "{{ unifi_https_port }}"

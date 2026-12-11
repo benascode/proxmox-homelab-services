@@ -4,6 +4,10 @@ auth_enabled: false
 
 server:
   http_listen_port: {{ loki_http_port }}
+  http_tls_config:
+    cert_file: {{ loki_cert_dir }}/cert.pem
+    key_file: {{ loki_cert_dir }}/key.pem
+  tls_min_version: VersionTLS12
   grpc_listen_port: {{ loki_grpc_port }}
 
 common:

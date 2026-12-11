@@ -1,6 +1,6 @@
 ---
 # Pinned package version (apt.grafana.com).
-alloy_agent_version: "1.22.0-1"
+alloy_agent_version: "1.22.1-1"
 alloy_agent_logs_url: "http://{{ alloy_gateway_host }}:{{ alloy_gateway_logs_port }}/loki/api/v1/push"
 alloy_agent_metrics_url: "http://{{ alloy_gateway_host }}:{{ alloy_gateway_metrics_port }}/api/v1/metrics/write"
 # Log files shipped in addition to the journal.

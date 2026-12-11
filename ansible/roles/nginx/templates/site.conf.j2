@@ -1,0 +1,31 @@
+# {{ ansible_managed }}
+{% set names = ((dns_names | default([]) + [inventory_hostname]) | map('regex_replace', '$', '.' ~ pki_domain) | list) | unique %}
+# Known names (all in the certificate) keep their name; anything else,
+# e.g. a short name without domain, goes to the first lab name.
+server {
+    listen 80;
+    server_name {{ names | join(' ') }} {{ ansible_host }};
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 80 default_server;
+    server_name _;
+    return 301 https://{{ names | first }}$request_uri;
+}
+
+server {
+    listen 443 ssl default_server;
+    http2 on;
+    server_name {{ names | join(' ') }};
+
+    ssl_certificate {{ nginx_cert_dir }}/cert.pem;
+    ssl_certificate_key {{ nginx_cert_dir }}/key.pem;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy same-origin always;
+
+    root {{ nginx_root }};
+    index index.html index.htm index.nginx-debian.html;
+}

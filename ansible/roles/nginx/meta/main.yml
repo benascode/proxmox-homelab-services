@@ -1,7 +1,7 @@
 ---
 galaxy_info:
   author: Ben Schwarz
-  description: "Nginx web server"
+  description: "nginx (nginx.org mainline) serving HTTPS with the lab certificate"
   license: MIT
   min_ansible_version: "2.18"
   platforms:

@@ -33,7 +33,12 @@
       <landing_page/>
       <comment/>
       <email/>
-      <apikeys/>
+      <apikeys>
+        <item>
+          <key>@API_KEY@</key>
+          <secret>@API_SECRET_HASH@</secret>
+        </item>
+      </apikeys>
       <priv/>
       <language/>
       <descr>System Administrator</descr>
@@ -42,7 +47,7 @@
     <timezone>Etc/UTC</timezone>
     <timeservers>0.opnsense.pool.ntp.org 1.opnsense.pool.ntp.org 2.opnsense.pool.ntp.org 3.opnsense.pool.ntp.org</timeservers>
     <webgui>
-      <protocol>http</protocol>
+      <protocol>https</protocol>
       <ssl-certref>69b7de1352b79</ssl-certref>
     </webgui>
     <disablenatreflection>yes</disablenatreflection>
@@ -300,11 +305,11 @@
         <not>0</not>
       </destination>
       <target>10.10.20.100</target>
-      <local-port>80</local-port>
+      <local-port>443</local-port>
       <poolopts/>
       <log>0</log>
       <category/>
-      <descr>Port Forwarding HTTP</descr>
+      <descr>Port Forwarding HTTPS</descr>
       <tag/>
       <tagged/>
       <nosync>0</nosync>
@@ -1039,7 +1044,7 @@
             <source_port/>
             <destination_net>10.10.20.100</destination_net>
             <destination_not>0</destination_not>
-            <destination_port>80</destination_port>
+            <destination_port>443</destination_port>
             <divert-to/>
             <gateway/>
             <replyto/>
@@ -1074,7 +1079,7 @@
             <tos/>
             <shaper1/>
             <shaper2/>
-            <description>WAN HTTP to LAN</description>
+            <description>WAN HTTPS to DMZ nginx</description>
           </rule>
         </rules>
         <snatrules/>
@@ -1479,7 +1484,7 @@
         <regdhcpdomain/>
         <regdhcpstatic>0</regdhcpstatic>
         <noreglladdr6>0</noreglladdr6>
-        <noregrecords>0</noregrecords>
+        <noregrecords>1</noregrecords>
         <txtsupport>0</txtsupport>
         <cacheflush>0</cacheflush>
         <safesearch>0</safesearch>

@@ -20,6 +20,18 @@
     cache_valid_time: 3600
     policy_rc_d: 101
 
+# Firefox uses its own certificate store: an enterprise policy adds the
+# lab root CA (installed by pki_trust), so the HTTPS web interfaces of the
+# lab open without warnings. distribution/ of the installation is the
+# location every Firefox build reads (the package ships no policies.json).
+- name: Trust the lab root CA in Firefox
+  ansible.builtin.copy:
+    content: "{{ {'policies': {'Certificates': {'Install': [pki_trust_file]}}} | to_nice_json }}\n"
+    dest: /usr/lib/firefox-esr/distribution/policies.json
+    owner: root
+    group: root
+    mode: "0644"
+
 # light-locker needs LightDM and leaves RDP sessions black on reconnect.
 - name: Remove the screen locker
   ansible.builtin.apt:

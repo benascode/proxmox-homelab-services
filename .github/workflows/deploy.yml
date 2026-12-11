@@ -69,6 +69,9 @@ jobs:
           UNIFI_MONGO_PASSWORD: ${{ secrets.UNIFI_MONGO_PASSWORD }}
           UNIFI_MONGO_ROOT_PASSWORD: ${{ secrets.UNIFI_MONGO_ROOT_PASSWORD }}
           MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+          POSTFIXADMIN_ADMIN_PASSWORD: ${{ secrets.POSTFIXADMIN_ADMIN_PASSWORD }}
+          OPNSENSE_API_KEY: ${{ secrets.OPNSENSE_API_KEY }}
+          OPNSENSE_API_SECRET: ${{ secrets.OPNSENSE_API_SECRET }}
         run: |
           missing=0
           check() { [ -n "$2" ] || { echo "::error::$1 is not set in environment production"; missing=1; }; }
@@ -82,10 +85,12 @@ jobs:
             check GRAFANA_ADMIN_PASSWORD "$GRAFANA_ADMIN_PASSWORD"
             check PORTAINER_ADMIN_PASSWORD "$PORTAINER_ADMIN_PASSWORD"
             for name in DESKTOP_PASSWORD RADIUS_SECRET RADIUS_USER_PASSWORD \
-                UNIFI_MONGO_PASSWORD UNIFI_MONGO_ROOT_PASSWORD MAIL_PASSWORD; do
+                UNIFI_MONGO_PASSWORD UNIFI_MONGO_ROOT_PASSWORD MAIL_PASSWORD \
+                POSTFIXADMIN_ADMIN_PASSWORD OPNSENSE_API_KEY OPNSENSE_API_SECRET; do
               check "$name" "${!name}"
             done
-            for name in PORTAINER_ADMIN_PASSWORD DESKTOP_PASSWORD RADIUS_USER_PASSWORD MAIL_PASSWORD; do
+            for name in PORTAINER_ADMIN_PASSWORD DESKTOP_PASSWORD RADIUS_USER_PASSWORD MAIL_PASSWORD \
+                POSTFIXADMIN_ADMIN_PASSWORD; do
               value="${!name}"
               if [ -n "$value" ] && [ "${#value}" -lt 12 ]; then
                 echo "::error::$name needs at least 12 characters"; missing=1
@@ -145,6 +150,9 @@ jobs:
           UNIFI_MONGO_PASSWORD: ${{ secrets.UNIFI_MONGO_PASSWORD }}
           UNIFI_MONGO_ROOT_PASSWORD: ${{ secrets.UNIFI_MONGO_ROOT_PASSWORD }}
           MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+          POSTFIXADMIN_ADMIN_PASSWORD: ${{ secrets.POSTFIXADMIN_ADMIN_PASSWORD }}
+          OPNSENSE_API_KEY: ${{ secrets.OPNSENSE_API_KEY }}
+          OPNSENSE_API_SECRET: ${{ secrets.OPNSENSE_API_SECRET }}
           # Optional smarthost for outgoing mail.
           MAIL_RELAYHOST: ${{ secrets.MAIL_RELAYHOST }}
           MAIL_RELAY_USER: ${{ secrets.MAIL_RELAY_USER }}

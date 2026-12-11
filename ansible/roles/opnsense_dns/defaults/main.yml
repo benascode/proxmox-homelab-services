@@ -1,0 +1,9 @@
+---
+# Internal DNS names (Unbound host overrides on OPNsense) from the
+# declaration, synced through the API from the runner. Credentials and
+# pvelabctl: the same as role opnsense_cert.
+opnsense_dns_url: "https://{{ opnsense_lan_address }}"
+opnsense_dns_declaration: "{{ playbook_dir }}/../../config/infrastructure.yml"
+opnsense_dns_api_key: "{{ lookup('env', 'OPNSENSE_API_KEY') }}"
+opnsense_dns_api_secret: "{{ lookup('env', 'OPNSENSE_API_SECRET') }}"
+opnsense_dns_pvelabctl: "{{ lookup('env', 'PVELABCTL') }}"

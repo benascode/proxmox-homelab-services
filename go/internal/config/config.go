@@ -39,6 +39,7 @@ type Proxmox struct {
 
 // Network lists the Linux bridges created on the host.
 type Network struct {
+	Domain  string   `yaml:"domain"` // internal DNS domain (Unbound on OPNsense)
 	Bridges []Bridge `yaml:"bridges"`
 }
 
@@ -67,6 +68,9 @@ type OPNsense struct {
 	Memory   int    `yaml:"memory"`
 	Cores    int    `yaml:"cores"`
 	DiskSize int    `yaml:"disk_size"`
+	// LANAddress is the firewall's address in the LAN; DNSNames resolve to it.
+	LANAddress string   `yaml:"lan_address"`
+	DNSNames   []string `yaml:"dns_names"`
 }
 
 // Runner describes the self-hosted CI runner container.
@@ -77,6 +81,7 @@ type Runner struct {
 	Cores      int         `yaml:"cores"`
 	DiskSize   int         `yaml:"disk_size"`
 	DNS        []string    `yaml:"dns"`
+	DNSNames   []string    `yaml:"dns_names"`
 	Interfaces []Interface `yaml:"interfaces"`
 }
 
@@ -104,6 +109,7 @@ type Container struct {
 	Template  string   `yaml:"template"`
 	IPAddress string   `yaml:"ip_address"`
 	Groups    []string `yaml:"groups"`
+	DNSNames  []string `yaml:"dns_names"` // extra names next to the hostname
 }
 
 // VM is one OpenTofu-managed virtual machine.
@@ -113,6 +119,7 @@ type VM struct {
 	TargetTemplate int      `yaml:"target_template"`
 	IPAddress      string   `yaml:"ip_address"`
 	Groups         []string `yaml:"groups"`
+	DNSNames       []string `yaml:"dns_names"` // extra names next to the hostname
 }
 
 // Load reads and validates the declaration file.

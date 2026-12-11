@@ -1,0 +1,161 @@
+---
+# PostfixAdmin {{ mail_postfixadmin_version }} from the release tarball
+# (checksum pinned), served by nginx and PHP-FPM over HTTPS. The schema,
+# the superadmin, the mail domain and the lab mailbox are managed here.
+- name: Create the PostfixAdmin directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: ["{{ mail_postfixadmin_root }}", "{{ mail_postfixadmin_dir }}"]
+
+- name: Download PostfixAdmin {{ mail_postfixadmin_version }}
+  ansible.builtin.get_url:
+    url: "{{ mail_postfixadmin_url }}"
+    dest: "{{ mail_postfixadmin_root }}/postfixadmin-{{ mail_postfixadmin_version }}.tar.gz"
+    checksum: "sha256:{{ mail_postfixadmin_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+# Code owned by root: the web server only reads it.
+- name: Unpack PostfixAdmin
+  ansible.builtin.unarchive:
+    src: "{{ mail_postfixadmin_root }}/postfixadmin-{{ mail_postfixadmin_version }}.tar.gz"
+    dest: "{{ mail_postfixadmin_dir }}"
+    remote_src: true
+    extra_opts: [--strip-components=1, --no-same-owner]
+    creates: "{{ mail_postfixadmin_dir }}/public/index.php"
+
+# Smarty's compile cache, the only directory PHP writes to.
+- name: Create the template cache
+  ansible.builtin.file:
+    path: "{{ mail_postfixadmin_dir }}/templates_c"
+    state: directory
+    owner: www-data
+    group: www-data
+    mode: "0750"
+
+- name: Deploy the PostfixAdmin configuration
+  ansible.builtin.template:
+    src: config.local.php.j2
+    dest: "{{ mail_postfixadmin_dir }}/config.local.php"
+    owner: root
+    group: www-data
+    mode: "0640"
+
+- name: Switch to PostfixAdmin {{ mail_postfixadmin_version }}
+  ansible.builtin.file:
+    src: "{{ mail_postfixadmin_dir }}"
+    dest: "{{ mail_postfixadmin_root }}/current"
+    state: link
+    owner: root
+    group: root
+  notify: Reload PHP-FPM
+
+- name: Deploy the PHP-FPM pool of PostfixAdmin
+  ansible.builtin.template:
+    src: postfixadmin-fpm.conf.j2
+    dest: /etc/php/{{ mail_php_version }}/fpm/pool.d/postfixadmin.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload PHP-FPM
+
+- name: Remove the default PHP-FPM pool
+  ansible.builtin.file:
+    path: /etc/php/{{ mail_php_version }}/fpm/pool.d/www.conf
+    state: absent
+  notify: Reload PHP-FPM
+
+- name: Deploy the nginx site of PostfixAdmin
+  ansible.builtin.template:
+    src: postfixadmin-nginx.conf.j2
+    dest: /etc/nginx/conf.d/postfixadmin.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx
+
+# Creates the tables on the first run, later only the missing upgrades.
+- name: Create or upgrade the PostfixAdmin schema
+  ansible.builtin.command:
+    argv: [runuser, -u, www-data, --, "php{{ mail_php_version }}", upgrade.php]
+    chdir: "{{ mail_postfixadmin_root }}/current/public"
+  register: mail_postfixadmin_upgrade
+  changed_when: "'updating to version' in mail_postfixadmin_upgrade.stdout"
+
+# Writes to the application's tables run as their owner (peer map
+# www-data -> postfixadmin), never as the postgres superuser: a trigger
+# planted by a compromised web application would run with the writer's
+# rights. Superadmins are linked to the placeholder domain "ALL", which
+# only setup.php creates (blocked here).
+- name: Create the placeholder domain of the superadmins
+  ansible.builtin.command:
+    argv: [runuser, -u, www-data, --, psql, -U, "{{ mail_db_name }}", -d, "{{ mail_db_name }}", -v, ON_ERROR_STOP=1, -tA]
+    stdin: >-
+      INSERT INTO domain (domain, description, transport) VALUES ('ALL', '', '')
+      ON CONFLICT DO NOTHING;
+  register: mail_postfixadmin_all
+  changed_when: mail_postfixadmin_all.stdout == 'INSERT 0 1'
+
+- name: Grant Postfix and Dovecot read access
+  ansible.builtin.command:
+    argv: [runuser, -u, www-data, --, psql, -U, "{{ mail_db_name }}", -d, "{{ mail_db_name }}", -v, ON_ERROR_STOP=1, -qtA]
+    stdin: "{{ mail_db_grants | join(';\n') }};"
+  changed_when: false
+
+- name: Check the mail domain, the superadmin and the mailbox
+  ansible.builtin.command:
+    argv: [runuser, -u, www-data, --, "php{{ mail_php_version }}", scripts/postfixadmin-cli.php, "{{ item.module }}", view, "{{ item.name }}"]
+    chdir: "{{ mail_postfixadmin_root }}/current"
+  loop:
+    - {module: domain, name: "{{ mail_domain }}"}
+    - {module: admin, name: "{{ mail_postfixadmin_admin }}"}
+    - {module: mailbox, name: "{{ mail_user }}@{{ mail_domain }}"}
+  loop_control:
+    label: "{{ item.module }} {{ item.name }}"
+  register: mail_postfixadmin_view
+  changed_when: false
+  failed_when: mail_postfixadmin_view.rc not in [0, 1]
+
+# The CLI takes passwords only as arguments: accounts are created with a
+# random one-time password, the real one is set below through stdin. Set
+# once: a lookup in vars would be evaluated per use.
+- name: Generate the one-time password
+  ansible.builtin.set_fact:
+    mail_postfixadmin_onetime: "{{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}"
+  no_log: true
+
+- name: Create the missing entries
+  ansible.builtin.command:
+    argv: "{{ ['runuser', '-u', 'www-data', '--', 'php' ~ mail_php_version, 'scripts/postfixadmin-cli.php', item.item.module, 'add', item.item.name]
+              + mail_postfixadmin_add_args[item.item.module] }}"
+    chdir: "{{ mail_postfixadmin_root }}/current"
+  vars:
+    mail_postfixadmin_add_args:
+      domain: [--description, Lab mail domain, --aliases, "0", --mailboxes, "0", --active, "1", --default-aliases, "1"]
+      admin: [--password, "{{ mail_postfixadmin_onetime }}", --password2, "{{ mail_postfixadmin_onetime }}", --superadmin, "1", --active, "1"]
+      mailbox: [--password, "{{ mail_postfixadmin_onetime }}", --password2, "{{ mail_postfixadmin_onetime }}", --name, Homelab, --quota, "0", --active, "1", --welcome-mail, "0"]
+  loop: "{{ mail_postfixadmin_view.results }}"
+  loop_control:
+    label: "{{ item.item.module }} {{ item.item.name }}"
+  when: item.rc != 0
+  register: mail_postfixadmin_add
+  changed_when: true
+  failed_when: mail_postfixadmin_add.rc != 0 or 'Error' in mail_postfixadmin_add.stdout
+  no_log: true
+
+# Passwords from the CI secrets (MAIL_PASSWORD, POSTFIXADMIN_ADMIN_PASSWORD):
+# checked against the stored hash, rehashed and written only on mismatch.
+# The plaintext only travels through stdin.
+- name: Set the superadmin and mailbox passwords
+  ansible.builtin.include_tasks: password.yml
+  loop:
+    - {table: admin, username: "{{ mail_postfixadmin_admin }}", password: "{{ postfixadmin_admin_password }}"}
+    - {table: mailbox, username: "{{ mail_user }}@{{ mail_domain }}", password: "{{ mail_password }}"}
+  loop_control:
+    loop_var: mail_account
+    label: "{{ mail_account.table }} {{ mail_account.username }}"

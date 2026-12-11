@@ -1,9 +1,9 @@
 ---
 # Renews the lab certificates once a week on the self-hosted runner:
-# only the certificate tasks of vault, freeradius, unifi and mail
-# (playbooks/renew-certs.yml), against the inventory of the last apply.
-# Needs no secrets: Vault issues through "pvelabctl guest vault issue" on
-# its own container, Ansible uses the runner's SSH key.
+# only the certificate tasks (playbooks/renew-certs.yml), against the
+# inventory of the last apply. Vault issues through "pvelabctl guest vault
+# issue" on its own container, Ansible uses the runner's SSH key; the only
+# secrets are the OPNsense API credentials (web GUI certificate).
 name: Renew certificates
 
 on:  # yamllint disable-line rule:truthy
@@ -26,6 +26,7 @@ jobs:
     # Scheduled runs use the default branch; manual runs only from main.
     if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, proxmox-runner]
+    environment: production
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,6 +52,8 @@ jobs:
       - name: ansible-playbook
         env:
           PVELABCTL: ${{ runner.temp }}/pvelabctl
+          OPNSENSE_API_KEY: ${{ secrets.OPNSENSE_API_KEY }}
+          OPNSENSE_API_SECRET: ${{ secrets.OPNSENSE_API_SECRET }}
         working-directory: ansible
         run: ansible-playbook -i inventory/hosts.yml playbooks/renew-certs.yml
       - name: Remove the build

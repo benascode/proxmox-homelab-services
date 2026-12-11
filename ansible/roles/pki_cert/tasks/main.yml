@@ -125,6 +125,8 @@
         [Service]
         Type=oneshot
         ExecStart={{ pvelabctl_path }} guest cert metrics --list={{ pki_cert_list }} --dir={{ pki_cert_textfile_dir }}
+        ReadWritePaths={{ pki_cert_textfile_dir }}
+        {{ pvelab_unit_hardening | indent(8) }}
     - unit: timer
       content: |
         # Managed by Ansible

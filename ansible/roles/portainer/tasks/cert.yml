@@ -1,0 +1,13 @@
+---
+# Server certificate for the web interface; Portainer restarts on
+# renewal (it reads the files at start). Also run on its own by
+# playbooks/renew-certs.yml.
+- name: Issue the server certificate
+  ansible.builtin.include_role:
+    name: pki_cert
+  vars:
+    pki_cert_dir: "{{ portainer_cert_dir }}"
+
+- name: Make Portainer serve the certificate
+  ansible.builtin.include_tasks: served.yml
+  when: portainer_cert_check_served | default(true)

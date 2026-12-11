@@ -1,8 +1,11 @@
 ---
 # Pinned package version (apt.grafana.com).
-grafana_version: "13.3.2"
-grafana_mimir_url: "http://{{ mimir_host }}:{{ mimir_http_port }}/prometheus"
-grafana_loki_url: "http://{{ loki_host }}:{{ loki_http_port }}"
+grafana_version: "13.4.0"
+# HTTPS only, with the lab certificate (also on the WAN port forward).
+grafana_port: 3000
+grafana_cert_dir: /etc/ssl/homelab
+grafana_mimir_url: "https://{{ mimir_host }}:{{ mimir_http_port }}/prometheus"
+grafana_loki_url: "https://{{ loki_host }}:{{ loki_http_port }}"
 grafana_dashboards_dir: /var/lib/grafana/dashboards
 grafana_dashboards:
   - proxmox-dashboard.json
@@ -14,5 +17,11 @@ grafana_alert_email: "{{ mail_user }}@{{ mail_domain }}"
 grafana_smtp_enabled: "{{ groups['mail'] | default([]) | length > 0 }}"
 grafana_smtp_host: "{{ hostvars[groups['mail'][0]]['ansible_host'] ~ ':587' if grafana_smtp_enabled else '' }}"
 grafana_cert_alert_days: 21
-# Guests with lab certificates: each must report its expiry metric.
-grafana_cert_hosts: "{{ ['vault', 'radius', 'unifi', 'mail'] | map('extract', groups) | select('defined') | flatten | unique }}"
+# Guests with lab certificates: each must report its expiry metric
+# (Portainer and Headlamp: first swarm manager and control plane node).
+grafana_cert_hosts: >-
+  {{ ((['vault', 'radius', 'unifi', 'mail', 'mimir', 'loki', 'grafana', 'webservers']
+       | map('extract', groups) | select('defined') | flatten)
+      + (groups['swarm_manager'] | default([]))[:1]
+      + (groups['k8s_control_plane'] | default([]))[:1])
+     | unique }}

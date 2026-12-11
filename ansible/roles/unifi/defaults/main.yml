@@ -1,8 +1,8 @@
 ---
 # UniFi Network Application (linuxserver.io image) with its MongoDB, both
 # pinned by tag and digest. MongoDB 5+ needs a CPU with AVX.
-unifi_image: lscr.io/linuxserver/unifi-network-application:10.6.109-ls157@sha256:f513921ea25fc33a2a56f28a8d2111aeeba3dac1ab5e4eb72827b8d81351c988
-unifi_mongo_image: mongo:9.0.8@sha256:f3ab7aaf2a3e69494655e418eb450569a0bb6a1a913c3dc624245a0000bfaf4b
+unifi_image: lscr.io/linuxserver/unifi-network-application:10.6.109-ls158@sha256:a353d997851307c29c86e2b9758c66f53711e18b6c1e8da7a3c2d4f6a1a1ac7d
+unifi_mongo_image: mongo:9.0.9@sha256:798193aa1672bb8afd04afd2d1cca5db88e9f2f4a269215e984fbb9ecebcdee5
 unifi_dir: /opt/unifi
 unifi_timezone: Europe/Zurich
 unifi_https_port: 8443

@@ -35,7 +35,8 @@ variables:
   # PM_API_TOKEN_SECRET, LXC_ROOT_PASSWORD, GRAFANA_ADMIN_PASSWORD,
   # PORTAINER_ADMIN_PASSWORD, DESKTOP_PASSWORD, RADIUS_SECRET,
   # RADIUS_USER_PASSWORD, UNIFI_MONGO_PASSWORD, UNIFI_MONGO_ROOT_PASSWORD,
-  # MAIL_PASSWORD; optional MAIL_RELAYHOST, MAIL_RELAY_USER,
+  # MAIL_PASSWORD, POSTFIXADMIN_ADMIN_PASSWORD, OPNSENSE_API_KEY,
+  # OPNSENSE_API_SECRET; optional MAIL_RELAYHOST, MAIL_RELAY_USER,
   # MAIL_RELAY_PASSWORD,
   # PVE_NODE (node name; empty = the only node of the host)
   TF_VAR_pm_api_url: ${PM_API_URL}
@@ -167,11 +168,15 @@ tofu:destroy:
 
 # --- certificate renewal (scheduled) ----------------------------------------
 # Pipeline schedule on main, weekly, with variable PVELAB_TASK=renew-certs.
-# Same as the GitHub workflow "Renew certificates": needs no secrets, uses
-# the inventory of the last deploy.
+# Same as the GitHub workflow "Renew certificates": uses the inventory of
+# the last deploy; its only secrets are the OPNsense API credentials
+# (environment scope production, no new deployment).
 pki:renew:
   stage: deploy
   resource_group: production
+  environment:
+    name: production
+    action: access
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $PVELAB_TASK == "renew-certs" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   script:

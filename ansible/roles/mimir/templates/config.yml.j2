@@ -8,6 +8,10 @@ usage_stats:
 
 server:
   http_listen_port: {{ mimir_http_port }}
+  http_tls_config:
+    cert_file: {{ mimir_cert_dir }}/cert.pem
+    key_file: {{ mimir_cert_dir }}/key.pem
+  tls_min_version: VersionTLS12
   grpc_listen_port: {{ mimir_grpc_port }}
   log_level: info
 

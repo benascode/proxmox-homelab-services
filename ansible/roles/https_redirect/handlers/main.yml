@@ -1,0 +1,6 @@
+---
+- name: Restart the HTTPS redirect
+  ansible.builtin.systemd_service:
+    name: pvelab-https-redirect
+    state: restarted
+    daemon_reload: true

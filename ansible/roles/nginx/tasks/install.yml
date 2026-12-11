@@ -1,0 +1,47 @@
+---
+# Shared with the mail role. python3-debian (deb822_repository) comes from
+# the base role.
+- name: Add the nginx.org repository (deb822, key scoped to this repository)
+  ansible.builtin.deb822_repository:
+    name: nginx
+    uris: "{{ nginx_repo_url }}"
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: nginx
+    signed_by: "{{ nginx_repo_key_url }}"
+  notify: Refresh the apt cache for nginx
+
+- name: Refresh the apt cache now if the repository was added
+  ansible.builtin.meta: flush_handlers
+
+# Replaces Debian's nginx and nginx-common if present.
+- name: Install nginx {{ nginx_version }}
+  ansible.builtin.apt:
+    name: "nginx={{ nginx_version }}"
+    state: present
+    allow_change_held_packages: true
+  notify: Reload nginx
+
+# Keeps the "upgrade dist" of the base role from moving past the pin.
+- name: Hold nginx at the pinned version
+  ansible.builtin.dpkg_selections:
+    name: nginx
+    selection: hold
+
+# Complete main configuration: a nginx.conf left by Debian's package
+# would otherwise stay in place (apt keeps changed conffiles).
+- name: Deploy the main configuration
+  ansible.builtin.template:
+    src: nginx.conf.j2
+    dest: /etc/nginx/nginx.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx
+
+# Sites live in conf.d/<role>.conf; dpkg does not bring back a deleted
+# conffile on upgrades.
+- name: Remove the default site of the package
+  ansible.builtin.file:
+    path: /etc/nginx/conf.d/default.conf
+    state: absent
+  notify: Reload nginx

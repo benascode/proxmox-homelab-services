@@ -1,0 +1,19 @@
+---
+# Web GUI certificate of the firewall from the lab PKI, installed through
+# the OPNsense API from the runner (LAN). Credentials: CI secrets
+# OPNSENSE_API_KEY and OPNSENSE_API_SECRET (the same values as when the
+# firewall was created with "pvelabctl pve opnsense").
+opnsense_cert_url: "https://{{ opnsense_lan_address }}"
+opnsense_cert_common_name: "opnsense.{{ pki_domain }}"
+opnsense_cert_ip_sans: ["{{ opnsense_lan_address }}"]
+# dns_names of the firewall in the declaration (Unbound resolves them).
+opnsense_cert_declaration: "{{ playbook_dir }}/../../config/infrastructure.yml"
+opnsense_cert_alt_names: >-
+  {{ ((lookup('ansible.builtin.file', opnsense_cert_declaration) | from_yaml).opnsense.dns_names | default([]))
+     | map('regex_replace', '$', '.' ~ pki_domain) | list }}
+opnsense_cert_ttl: 2160h           # 90 days
+opnsense_cert_renew_before: 720h   # 30 days
+opnsense_cert_api_key: "{{ lookup('env', 'OPNSENSE_API_KEY') }}"
+opnsense_cert_api_secret: "{{ lookup('env', 'OPNSENSE_API_SECRET') }}"
+# pvelabctl on the runner (built by the workflow).
+opnsense_cert_pvelabctl: "{{ lookup('env', 'PVELABCTL') }}"

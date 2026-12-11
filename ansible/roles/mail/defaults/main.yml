@@ -1,9 +1,11 @@
 ---
 # Postfix from Debian 13, not pinned (security updates via the base role);
 # Dovecot CE from repo.dovecot.org, pinned (Debian 13 ships an early 2.4).
-# One mail domain with one mailbox; clients use submission (587, STARTTLS)
-# and IMAPS (993) with the Vault certificate. No WAN port forward: the lab
-# certificate is not publicly trusted.
+# Domains, mailboxes and aliases live in PostgreSQL and are managed with
+# PostfixAdmin (https://<mail host>/); Postfix and Dovecot read the same
+# database. Clients use submission (587, STARTTLS) and IMAPS (993) with
+# the Vault certificate. No WAN port forward: the lab certificate is not
+# publicly trusted.
 # mail_domain and mail_user: group_vars/all.yml (Grafana alerts use them).
 mail_vmail_uid: 2000
 mail_vmail_dir: /var/vmail
@@ -17,6 +19,42 @@ mail_relayhost: "{{ lookup('env', 'MAIL_RELAYHOST') }}"
 mail_relay_user: "{{ lookup('env', 'MAIL_RELAY_USER') }}"
 mail_relay_password: "{{ lookup('env', 'MAIL_RELAY_PASSWORD') }}"
 mail_dovecot_version: "2:2.4.5-2+debian13"
-mail_dovecot_packages: [dovecot-core, dovecot-imapd, dovecot-lmtpd]
+mail_dovecot_packages: [dovecot-core, dovecot-imapd, dovecot-lmtpd, dovecot-pgsql]
 mail_dovecot_repo_url: https://repo.dovecot.org/ce-2.4-latest/debian/trixie
 mail_dovecot_repo_key_url: https://repo.dovecot.org/DOVECOT-REPO-GPG-2.4
+
+# PostgreSQL from apt.postgresql.org: the major is pinned through the
+# package name, minor releases (security fixes) come with the upgrades of
+# the base role. Debian 13 ships 17.
+mail_postgresql_version: "19"
+mail_postgresql_repo_url: https://apt.postgresql.org/pub/repos/apt
+mail_postgresql_repo_key_url: https://www.postgresql.org/media/keys/ACCC4CF8.asc
+# PHP for PostfixAdmin from packages.sury.org (Debian 13 ships 8.4); the
+# branch is pinned through the package names, patch releases come with
+# the upgrades of the base role.
+mail_php_version: "8.6"
+mail_php_repo_url: https://packages.sury.org/php
+mail_php_repo_key_url: https://packages.sury.org/php/apt.gpg
+mail_php_packages: [fpm, cli, pgsql, mbstring, intl, xml]
+
+# PostfixAdmin release tarball (dependencies included), checked against
+# the SHA-256 of the GitHub release asset.
+mail_postfixadmin_version: "4.0.7"
+mail_postfixadmin_url: "https://github.com/postfixadmin/postfixadmin/releases/download/v{{ mail_postfixadmin_version }}/postfixadmin-v{{ mail_postfixadmin_version }}-php84.tar.gz"
+mail_postfixadmin_sha256: 39302590bcda082aea2591b34c13df451621442b98594e730daec6bb419ac5eb
+mail_postfixadmin_root: /opt/postfixadmin
+mail_postfixadmin_dir: "{{ mail_postfixadmin_root }}/{{ mail_postfixadmin_version }}"
+# Superadmin of the web interface; password: CI secret
+# POSTFIXADMIN_ADMIN_PASSWORD (group_vars/all.yml).
+mail_postfixadmin_admin: "admin@{{ mail_domain }}"
+# Database "postfixadmin" over the local socket, peer authentication with
+# a user map: www-data (PHP) owns the schema; postfix reads the routing
+# data as "mailrouter" (no password hashes), dovecot the mailboxes as
+# "mailauth". No database passwords.
+mail_db_name: postfixadmin
+mail_db_router: mailrouter
+mail_db_auth: mailauth
+mail_db_grants:
+  - "GRANT SELECT ON domain, alias, alias_domain TO {{ mail_db_router }}"
+  - "GRANT SELECT (username, domain, maildir, active) ON mailbox TO {{ mail_db_router }}"
+  - "GRANT SELECT ON domain, mailbox TO {{ mail_db_auth }}"

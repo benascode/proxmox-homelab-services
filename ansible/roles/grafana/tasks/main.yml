@@ -91,6 +91,42 @@
     mode: "0644"
   notify: [Reload systemd, Restart Grafana]
 
+# HTTPS settings, also through the environment (no secrets in them).
+# Before the HTTPS settings: pki_trust (in cert.yml) flushes the handlers,
+# and Grafana must not restart with HTTPS before its key exists.
+- name: Issue the server certificate
+  ansible.builtin.include_tasks: cert.yml
+
+- name: Load the HTTPS settings into the service
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (role grafana)
+      [Service]
+      Environment=GF_SERVER_PROTOCOL=https
+      Environment=GF_SERVER_HTTP_PORT={{ grafana_port }}
+      Environment=GF_SERVER_CERT_FILE={{ grafana_cert_dir }}/cert.pem
+      Environment=GF_SERVER_CERT_KEY={{ grafana_cert_dir }}/key.pem
+      Environment=GF_SERVER_ROOT_URL=https://{{ (dns_names | default([]) + [inventory_hostname]) | first }}.{{ pki_domain }}:{{ grafana_port }}/
+      Environment=GF_SERVER_MIN_TLS_VERSION=TLS1.2
+      # Hardening (CIS-style): secure cookies, CSP, no external calls. No
+      # HSTS: it would make browsers send http://<name>/ (the port-80
+      # redirect) to port 443, where Grafana does not listen.
+      Environment=GF_SECURITY_COOKIE_SECURE=true
+      Environment=GF_SECURITY_COOKIE_SAMESITE=strict
+      Environment=GF_SECURITY_CONTENT_SECURITY_POLICY=true
+      Environment=GF_SECURITY_DISABLE_GRAVATAR=true
+      Environment=GF_USERS_ALLOW_SIGN_UP=false
+      Environment=GF_AUTH_ANONYMOUS_ENABLED=false
+      Environment=GF_SNAPSHOTS_EXTERNAL_ENABLED=false
+      Environment=GF_ANALYTICS_REPORTING_ENABLED=false
+      Environment=GF_ANALYTICS_CHECK_FOR_UPDATES=false
+      Environment=GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false
+    dest: /etc/systemd/system/grafana-server.service.d/https.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: [Reload systemd, Restart Grafana]
+
 - name: Create the dashboard directory
   ansible.builtin.file:
     path: "{{ grafana_dashboards_dir }}"
@@ -123,3 +159,25 @@
     name: grafana-server
     state: started
     enabled: true
+
+- name: Apply the configuration
+  ansible.builtin.meta: flush_handlers
+
+# Checked from the runner against the lab root CA: proves the chain.
+- name: Check Grafana over HTTPS
+  ansible.builtin.uri:
+    url: "https://{{ ansible_host }}:{{ grafana_port }}/api/health"
+    ca_path: "{{ pki_root_ca_local }}"
+  delegate_to: localhost
+  become: false
+  register: grafana_status
+  until: grafana_status.status == 200
+  retries: 24
+  delay: 5
+
+# http://<name>.{{ pki_domain }} in a browser lands on the HTTPS port.
+- name: Redirect HTTP to the HTTPS port of the web interface
+  ansible.builtin.include_role:
+    name: https_redirect
+  vars:
+    https_redirect_port: "{{ grafana_port }}"
