@@ -30,6 +30,14 @@
 - name: Refresh the apt cache now if the repository was added
   ansible.builtin.meta: flush_handlers
 
+# Dovecot's packaged 10-ssl.conf points to the snakeoil certificate; without
+# it the service fails in the package's postinst. The LXC template lacks
+# ssl-cert, so install it first (the role switches to the Vault certificate).
+- name: Install ssl-cert (snakeoil certificate for Dovecot's first start)
+  ansible.builtin.apt:
+    name: ssl-cert
+    state: present
+
 - name: Install Postfix and Dovecot {{ mail_dovecot_version }}
   ansible.builtin.apt:
     name: "{{ ['postfix'] + mail_dovecot_packages | map('regex_replace', '$', '=' ~ mail_dovecot_version) }}"
