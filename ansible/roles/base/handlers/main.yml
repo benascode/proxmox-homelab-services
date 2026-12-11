@@ -3,11 +3,14 @@
   ansible.builtin.command: networkctl reload
   changed_when: true
 
-# Socket-activated sshd reads the configuration per connection; a running
-# ssh.service is reloaded.
+# Restart, not reload: in the LXC templates ssh.socket owns port 22 and
+# hands it to ssh.service; a reload (SIGHUP re-exec) makes sshd bind the
+# port itself and fail. A restart keeps open sessions and works with and
+# without socket activation.
 - name: Reload the SSH server
-  ansible.builtin.command: systemctl try-reload-or-restart ssh.service  # noqa: command-instead-of-module (only if running)
-  changed_when: true
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: restarted
 
 - name: Apply the kernel settings
   ansible.builtin.systemd_service:
