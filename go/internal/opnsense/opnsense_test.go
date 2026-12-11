@@ -103,6 +103,9 @@ type fakeOPNsense struct {
 	calls []string
 	cas   []string // descriptions of imported CAs
 	certs map[string]string
+	// dropRestart closes the connection on the web GUI restart without
+	// an answer, like a real restart that is not deferred long enough.
+	dropRestart bool
 }
 
 func (f *fakeOPNsense) handler(t *testing.T) http.Handler {
@@ -133,6 +136,13 @@ func (f *fakeOPNsense) handler(t *testing.T) http.Handler {
 			f.certs = body["cert"]
 			_, _ = w.Write([]byte(`{"result":"saved"}`))
 		case "/api/core/service/restart/webgui":
+			if f.dropRestart {
+				conn, _, err := http.NewResponseController(w).Hijack()
+				if err == nil {
+					_ = conn.Close()
+				}
+				return
+			}
 			_, _ = w.Write([]byte(`{"result":"ok"}`))
 		default:
 			http.NotFound(w, r)
@@ -189,7 +199,11 @@ func TestInstallOverInitialCertificate(t *testing.T) {
 	if f.certs["action"] != "import" || !strings.Contains(f.certs["prv_payload"], "PRIVATE KEY") {
 		t.Fatalf("cert: %v", f.certs)
 	}
-	// A second run imports no CA again.
+	// A second run imports no CA again; a restart that drops the
+	// connection is not an error.
+	f.mu.Lock()
+	f.dropRestart = true
+	f.mu.Unlock()
 	if err := c.InstallWebGUICert(t.Context(), b, root); err != nil || len(f.cas) != 2 {
 		t.Fatalf("second run: %v %v", err, f.cas)
 	}
