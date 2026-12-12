@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"slices"
 	"sort"
@@ -218,11 +219,21 @@ func (a *app) runOPNsense(ctx context.Context) error {
 	start := func(ctx context.Context) error {
 		return s.api.Task(ctx, "POST", s.node, fmt.Sprintf("/nodes/%s/qemu/%d/status/start", s.node, opn.VMID), nil)
 	}
-	if err := importOPNsenseConfig(ctx, connect, start, opn.LANAddress); err != nil {
+	// Every interface of the config must come up with its address.
+	wan, err := netip.ParseAddr(values.WANAddress)
+	if err != nil {
+		return fmt.Errorf("%s: %w", config.EnvOPNsenseWANAddress, err)
+	}
+	ifaces := []bannerIface{
+		{"WAN", netip.PrefixFrom(wan, values.WANPrefix)},
+		{"LAN", topo.LAN},
+		{"DMZ", topo.DMZ},
+	}
+	if err := importOPNsenseConfig(ctx, connect, start, ifaces); err != nil {
 		fmt.Fprintln(a.out, manual)
 		return fmt.Errorf("config import: %w", err)
 	}
-	a.ok("configuration imported: LAN %s is up", opn.LANAddress)
+	a.ok("configuration imported: WAN, LAN %s and DMZ %s are up", topo.LAN, topo.DMZ)
 
 	// A clean shutdown writes the imported config to the disk (a hard
 	// reset right after the import loses it); the second boot proves it.
@@ -235,7 +246,7 @@ func (a *app) runOPNsense(ctx context.Context) error {
 	if err := a.runOPNsenseEject(ctx); err != nil {
 		return err
 	}
-	if err := waitOPNsenseBanner(ctx, connect, start, opn.LANAddress); err != nil {
+	if err := waitOPNsenseBanner(ctx, connect, start, ifaces); err != nil {
 		return fmt.Errorf("VM %d did not come back with the imported configuration: %w", opn.VMID, err)
 	}
 	a.ok("OPNsense %d runs with the imported configuration", opn.VMID)

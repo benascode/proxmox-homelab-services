@@ -247,6 +247,12 @@ func TestRenderedNetworkMatchesDeclaration(t *testing.T) {
 			t.Errorf("%s: source must be %s", descr, src)
 		}
 	}
+	// The VPN may not reach the GUI and SSH, except the admin peer.
+	vpnGUI := rule("VPN block firewall GUI (except the admin peer)")
+	if !strings.Contains(vpnGUI, "<source_net>"+peer.String()+"/32</source_net>") || !strings.Contains(vpnGUI, "<source_not>1</source_not>") ||
+		!strings.Contains(vpnGUI, "<action>block</action>") {
+		t.Errorf("VPN GUI rule must block everyone but %s", peer)
+	}
 	// The agent ports of the firewall match the ports the gateway listens
 	// on (Ansible group_vars).
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "ansible", "inventory", "group_vars", "all.yml"))

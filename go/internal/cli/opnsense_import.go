@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -56,14 +58,29 @@ func (c *serialConsole) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// expect waits until re matches the output since the last match.
-func (c *serialConsole) expect(ctx context.Context, re *regexp.Regexp, timeout time.Duration) error {
+// expect waits until every re matches the output since the last match
+// (in any order).
+func (c *serialConsole) expect(ctx context.Context, res []*regexp.Regexp, section *regexp.Regexp, timeout time.Duration) error {
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	for {
 		c.mu.Lock()
-		if loc := re.FindIndex(c.buf); loc != nil {
-			c.buf = c.buf[loc[1]:]
+		from := 0
+		if section != nil {
+			if all := section.FindAllIndex(c.buf, -1); all != nil {
+				from = all[len(all)-1][0]
+			}
+		}
+		end, missing := 0, []string(nil)
+		for _, re := range res {
+			if loc := re.FindIndex(c.buf[from:]); loc != nil {
+				end = max(end, from+loc[1])
+			} else {
+				missing = append(missing, describe(re))
+			}
+		}
+		if missing == nil {
+			c.buf = c.buf[end:]
 			c.mu.Unlock()
 			return nil
 		}
@@ -72,11 +89,22 @@ func (c *serialConsole) expect(ctx context.Context, re *regexp.Regexp, timeout t
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-deadline.C:
-			return fmt.Errorf("no %q on the serial console within %s", re.String(), timeout)
+			return fmt.Errorf("no %s on the serial console within %s", strings.Join(missing, ", "), timeout)
 		case <-c.changed:
 		}
 	}
 }
+
+// describe names a pattern in errors: a banner line by its interface
+// (without the address: logs must not show the WAN address).
+func describe(re *regexp.Regexp) string {
+	if m := bannerNameRE.FindStringSubmatch(re.String()); m != nil {
+		return "banner line of " + m[1] + " (-> v4)"
+	}
+	return strconv.Quote(re.String())
+}
+
+var bannerNameRE = regexp.MustCompile(`^\(\?m\)\^\\s\*([A-Z0-9]+) `)
 
 func (c *serialConsole) send(s string) error {
 	_, err := io.WriteString(c.in, s)
@@ -88,7 +116,10 @@ func (c *serialConsole) send(s string) error {
 // (stdin, output) until its context ends; start boots the VM. The console
 // is attached first, so a short prompt is not missed.
 type consoleStep struct {
-	re      *regexp.Regexp
+	re []*regexp.Regexp // all must appear
+	// section, if set: only the output after its last match counts (one
+	// banner must show all lines, not two banners together).
+	section *regexp.Regexp
 	timeout time.Duration
 	answer  string
 }
@@ -114,7 +145,7 @@ func consoleSession(ctx context.Context, connect func(context.Context, io.Reader
 	go func() { started <- start(cctx) }()
 	for _, st := range steps {
 		errc := make(chan error, 1)
-		go func() { errc <- con.expect(cctx, st.re, st.timeout) }()
+		go func() { errc <- con.expect(cctx, st.re, st.section, st.timeout) }()
 	wait:
 		for {
 			select {
@@ -149,29 +180,49 @@ func consoleSession(ctx context.Context, connect func(context.Context, io.Reader
 	return nil
 }
 
-// bannerRE matches the boot banner line of the LAN interface.
-func bannerRE(lanAddress string) *regexp.Regexp {
-	return regexp.MustCompile(`LAN \([a-z0-9]+\)\s+-> v4: ` + regexp.QuoteMeta(lanAddress) + `/`)
+// bannerIface is an interface line of the boot banner the imported
+// configuration must produce, e.g. " WAN (vtnet0) -> v4: 192.0.2.10/24".
+type bannerIface struct {
+	Descr string
+	Addr  netip.Prefix
 }
 
+// bannerREs match the banner lines of all interfaces (any order).
+func bannerREs(ifaces []bannerIface) []*regexp.Regexp {
+	res := make([]*regexp.Regexp, len(ifaces))
+	for i, f := range ifaces {
+		// The line must be complete (prefix length not cut by a write).
+		res[i] = regexp.MustCompile(`(?m)^\s*` + regexp.QuoteMeta(f.Descr) + ` \([a-z0-9]+\)\s+-> v4: ` + regexp.QuoteMeta(f.Addr.String()) + `\s*\r?\n`)
+	}
+	return res
+}
+
+// bannerHeaderRE starts a boot banner ("*** opnsense.home.arpa: ...").
+var bannerHeaderRE = regexp.MustCompile(`\*\*\* [^\n]*\*\*\*`)
+
+// errBanner marks a banner that lacks an expected interface address.
+var errBanner = errors.New("imported configuration not active")
+
 // importOPNsenseConfig answers the configuration importer on the first
-// boot and waits for the boot banner with lanAddress on the LAN interface.
+// boot and waits for the boot banner with the address of every interface.
 func importOPNsenseConfig(ctx context.Context, connect func(context.Context, io.Reader, io.Writer) error,
-	start func(context.Context) error, lanAddress string) error {
+	start func(context.Context) error, ifaces []bannerIface) error {
+	banner := bannerREs(ifaces)
 	err := consoleSession(ctx, connect, start, []consoleStep{
-		{importerPromptRE, importerPromptTimeout, " "},
-		{importerDeviceRE, importerDeviceTimeout, "cd0\r"},
-		{bannerRE(lanAddress), importerBannerTimeout, ""},
+		{[]*regexp.Regexp{importerPromptRE}, nil, importerPromptTimeout, " "},
+		{[]*regexp.Regexp{importerDeviceRE}, nil, importerDeviceTimeout, "cd0\r"},
+		{banner, bannerHeaderRE, importerBannerTimeout, ""},
 	})
-	if err != nil && strings.Contains(err.Error(), "LAN") {
-		return fmt.Errorf("imported configuration not active: %w", err)
+	if err != nil && strings.Contains(err.Error(), "banner line") {
+		return fmt.Errorf("%w: %w", errBanner, err)
 	}
 	return err
 }
 
-// waitOPNsenseBanner boots the VM and waits for the banner with
-// lanAddress: the imported configuration survived a restart.
+// waitOPNsenseBanner boots the VM and waits for the banner with the
+// address of every interface: the imported configuration survived a
+// restart.
 func waitOPNsenseBanner(ctx context.Context, connect func(context.Context, io.Reader, io.Writer) error,
-	start func(context.Context) error, lanAddress string) error {
-	return consoleSession(ctx, connect, start, []consoleStep{{bannerRE(lanAddress), importerBannerTimeout, ""}})
+	start func(context.Context) error, ifaces []bannerIface) error {
+	return consoleSession(ctx, connect, start, []consoleStep{{bannerREs(ifaces), bannerHeaderRE, importerBannerTimeout, ""}})
 }
