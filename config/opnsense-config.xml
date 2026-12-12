@@ -1064,8 +1064,8 @@
             <protocol>TCP</protocol>
             <icmptype/>
             <icmp6type/>
-            <source_net>any</source_net>
-            <source_not>0</source_not>
+            <source_net>@WG_PEER_TUNNEL@</source_net>
+            <source_not>1</source_not>
             <source_port/>
             <destination_net>(self)</destination_net>
             <destination_not>0</destination_not>
@@ -1104,7 +1104,7 @@
             <tos/>
             <shaper1/>
             <shaper2/>
-            <description>VPN block firewall GUI</description>
+            <description>VPN block firewall GUI (except the admin peer)</description>
           </rule>
           <rule uuid="69bcfccc-9c40-5781-ad10-878882076f72">
             <enabled>1</enabled>

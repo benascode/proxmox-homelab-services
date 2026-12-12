@@ -92,8 +92,8 @@ from environment secrets; the repository only holds examples (see
   the UI (the short name `grafana` works with `http://` only: it is not
   in the certificate).
 - **Desktop client**: debian-vm gets XFCE, Firefox ESR and xrdp; RDP
-  through the VPN gives a browser inside the LAN (the only client that may
-  open the OPNsense GUI).
+  through the VPN gives a browser inside the LAN (besides the VPN peer the
+  only client that may open the OPNsense GUI).
 - **Docker Swarm with Portainer CE**: a manager and a worker LXC get Docker
   CE (official apt repository, pinned and held), form a swarm (incl. the
   LXC ingress IP forwarding fix) and run Portainer CE with an agent on
@@ -223,7 +223,7 @@ Access model:
 | Target | Allowed from |
 |---|---|
 | Proxmox UI 8006, SSH 22 (host `10.10.10.10`) | VPN; the runner (API 8006 only); networks in `ADMIN_ALLOWED_SOURCES` (break-glass, on the public address) |
-| OPNsense GUI/SSH | debian-vm `10.10.10.100` only (runner: API 443, gateway: certificate probe); blocked from the rest of the LAN, the DMZ and the VPN |
+| OPNsense GUI/SSH | debian-vm `10.10.10.100` and the VPN peer (`opnsense.wireguard.peer_address`, on `https://10.10.10.1`) only (runner: API 443, gateway: certificate probe); blocked from the rest of the LAN, the DMZ and the VPN |
 | RDP to debian-vm, every web interface, guest SSH | VPN (all lab networks) and LAN |
 
 DMZ → LAN rules: agents → gateway (3100, 9090); everything else from the
@@ -331,8 +331,9 @@ pvelabctl pve ssh-key
    updates LXC template and VM template ID in `config/infrastructure.yml`;
    commit that change if it differs.
 2. OPNsense (VM 999) is created, booted and its configuration imported
-   through the serial console; `pvelabctl` waits for the LAN address in
-   the boot banner, restarts the VM cleanly and removes the config ISO (it
+   through the serial console; `pvelabctl` waits until the boot banner
+   shows the WAN, LAN and DMZ addresses of the configuration (also after
+   the clean restart), restarts the VM cleanly and removes the config ISO (it
    holds the password hashes and keys). If that fails it prints the
    manual way (`qm terminal 999`, `opnsense-importer cd0`, then
    `pvelabctl pve opnsense-eject`); `pve opnsense --manual-import` skips
@@ -586,7 +587,7 @@ not rewrite the firewall. Order:
   | Vault | `https://vault.home.arpa:8200` | LAN |
   | UniFi | `https://unifi.home.arpa:8443` | LAN |
   | Mimir, Loki (API, status pages) | `https://mimir.home.arpa:9009`, `https://loki.home.arpa:3100/services` (Loki has no start page; `loki.home.arpa` leads there) | LAN, Grafana |
-  | OPNsense | `https://opnsense.home.arpa` | debian-vm only |
+  | OPNsense | `https://opnsense.home.arpa` | debian-vm and the VPN peer |
 
   Every guest also answers as `<hostname>.home.arpa` (e.g.
   `grafana-lxc.home.arpa`), and the addresses (e.g. `10.10.10.150`) work
@@ -602,8 +603,8 @@ not rewrite the firewall. Order:
   `mstsc` on Windows, Remmina on Linux), user `desktop` with
   `DESKTOP_PASSWORD` (TLS only). On first connect compare the certificate
   fingerprint with the one the Deploy log prints (task *Show the RDP
-  certificate fingerprint*). It is the only client that may open the
-  OPNsense GUI.
+  certificate fingerprint*). Besides the VPN peer it is the only client
+  that may open the OPNsense GUI.
 - **Docker Swarm / Portainer**: Portainer CE on
   `https://10.10.10.118:9443` (LAN only, no port forward; e.g. from
   debian-vm), user `admin` with `PORTAINER_ADMIN_PASSWORD` (passed as
