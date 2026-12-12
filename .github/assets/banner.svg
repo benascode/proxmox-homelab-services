@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-labelledby="title desc">
   <title id="title">proxmox-homelab-services</title>
-  <desc id="desc">Proxmox VE homelab as code: pvelabctl (Go), OpenTofu with PostgreSQL state and Ansible build an OPNsense firewall with a LAN (Vault PKI, FreeRADIUS, UniFi, Docker Swarm, Kubernetes, Alloy, Mimir, Loki) and a DMZ (Postfix and Dovecot mail, Grafana, nginx)</desc>
+  <desc id="desc">Proxmox VE homelab as code: pvelabctl (Go), OpenTofu with PostgreSQL state and Ansible build an OPNsense firewall with WireGuard VPN, a LAN (Vault PKI, FreeRADIUS, UniFi, Docker Swarm, Kubernetes, Alloy, Mimir, Loki, Grafana) and a DMZ (Postfix and Dovecot mail, nginx)</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#0f172a"/>
@@ -17,29 +17,30 @@
     <g stroke-width="2.5" fill="#0f172a">
       <rect x="28" y="118" width="96" height="64" rx="10" stroke="#f97316"/>
       <rect x="160" y="118" width="104" height="64" rx="10" stroke="#f43f5e"/>
-      <rect x="300" y="28" width="164" height="128" rx="10" stroke="#a78bfa"/>
-      <rect x="300" y="172" width="164" height="100" rx="10" stroke="#34d399"/>
+      <rect x="300" y="24" width="164" height="152" rx="10" stroke="#a78bfa"/>
+      <rect x="300" y="192" width="164" height="84" rx="10" stroke="#34d399"/>
     </g>
     <g stroke="#38bdf8" stroke-width="2.5" fill="none" marker-end="url(#arrow)">
       <path d="M124 150 H154"/>
-      <path d="M264 138 L294 104"/>
-      <path d="M264 162 L294 206"/>
+      <path d="M264 138 L294 100"/>
+      <path d="M264 162 L294 226"/>
     </g>
     <g font-size="15" fill="#f8fafc">
-      <text x="76" y="147">Proxmox</text>
-      <text x="212" y="147">OPNsense</text>
-      <text x="382" y="52" font-weight="700" fill="#a78bfa">LAN</text>
-      <text x="382" y="196" font-weight="700" fill="#34d399">DMZ</text>
+      <text x="76" y="146">Proxmox</text>
+      <text x="212" y="142">OPNsense</text>
+      <text x="382" y="48" font-weight="700" fill="#a78bfa">LAN</text>
+      <text x="382" y="216" font-weight="700" fill="#34d399">DMZ</text>
     </g>
-    <text x="76" y="167" font-size="13" fill="#f97316">host</text>
-    <text x="212" y="167" font-size="13" fill="#f43f5e">firewall</text>
+    <text x="76" y="164" font-size="13" fill="#f97316">host</text>
+    <text x="212" y="160" font-size="13" fill="#f43f5e">firewall</text>
+    <text x="212" y="175" font-size="13" fill="#f43f5e">VPN</text>
     <g font-size="12.5" fill="#cbd5e1">
-      <text x="382" y="76">Vault PKI</text>
-      <text x="382" y="96">FreeRADIUS · UniFi</text>
-      <text x="382" y="116">Swarm · Kubernetes</text>
-      <text x="382" y="136">Alloy · Mimir · Loki</text>
-      <text x="382" y="220">Postfix · Dovecot</text>
-      <text x="382" y="240">Grafana</text>
+      <text x="382" y="72">Vault PKI</text>
+      <text x="382" y="92">FreeRADIUS · UniFi</text>
+      <text x="382" y="112">Swarm · Kubernetes</text>
+      <text x="382" y="132">Alloy · Mimir · Loki</text>
+      <text x="382" y="152">Grafana</text>
+      <text x="382" y="240">Postfix · Dovecot</text>
       <text x="382" y="260">nginx</text>
     </g>
   </g>
@@ -48,7 +49,7 @@
     <text x="500" y="104" font-size="42" font-weight="700" fill="#f8fafc">proxmox-homelab-services</text>
     <text x="500" y="148" font-size="26" fill="#94a3b8">A Proxmox VE homelab as code</text>
     <text x="500" y="194" font-size="20" fill="#38bdf8">Go (pvelabctl) · OpenTofu (PostgreSQL state) · Ansible</text>
-    <text x="500" y="226" font-size="20" fill="#a78bfa">Vault PKI · FreeRADIUS · UniFi · Postfix · Dovecot</text>
+    <text x="500" y="226" font-size="20" fill="#a78bfa">WireGuard · Vault PKI · FreeRADIUS · UniFi · Mail</text>
     <text x="500" y="258" font-size="20" fill="#34d399">OpenTelemetry · Alloy · Mimir · Loki · Grafana</text>
   </g>
 </svg>

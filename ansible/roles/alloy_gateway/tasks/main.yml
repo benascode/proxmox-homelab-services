@@ -19,6 +19,9 @@
     append: true
   notify: Restart Alloy
 
+- name: Server certificate
+  ansible.builtin.import_tasks: cert.yml
+
 - name: Deploy the gateway configuration
   ansible.builtin.template:
     src: config.alloy.j2

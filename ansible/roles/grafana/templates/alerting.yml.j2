@@ -100,3 +100,121 @@ groups:
             expiry for 3 hours (Alloy agent or cert-expiry-metrics.timer)
 {% endraw %}
 {% endif %}
+
+  - orgId: 1
+    name: services
+    folder: Homelab
+    interval: 1m
+    rules:
+      # Probes of the Alloy gateway (blackbox exporter): a web UI or TLS
+      # service that does not answer for 10 minutes.
+      - uid: homelab-probe-failed
+        title: Lab service not reachable
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: mimir
+            model:
+              refId: A
+              expr: min by (probe) (probe_success)
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+        # No data: the gateway or its probes stopped.
+        noDataState: Alerting
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+        notification_settings:
+          receiver: homelab-mail
+        annotations:
+{% raw %}
+          summary: >-
+            {{ $labels.probe }} has not answered the probe of the Alloy gateway
+            for 10 minutes
+{% endraw %}
+
+      # Expiry of the certificate actually served (also the firewall's,
+      # which has no agent): catches a renewal that was not activated.
+      - uid: homelab-served-cert-expiry
+        title: Served certificate expires soon
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: mimir
+            model:
+              refId: A
+              expr: min by (probe) (probe_ssl_earliest_cert_expiry - time()) / 86400
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [{{ grafana_served_cert_alert_days }}]
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+        notification_settings:
+          receiver: homelab-mail
+        annotations:
+{% raw %}
+          summary: >-
+            {{ $labels.probe }} serves a certificate that expires in
+            {{ printf "%.0f" $values.A.Value }} days
+{% endraw %}
+
+      # Proxmox metrics (OpenTelemetry metric server): stopped, or renamed
+      # by a Proxmox update (the deploy checks them as well).
+      - uid: homelab-proxmox-metrics-missing
+        title: Proxmox metrics missing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: mimir
+            model:
+              refId: A
+              expr: >-
+                absent_over_time(proxmox_node_cpustat_cpu[15m]) or
+                absent_over_time(proxmox_vm_uptime[15m]) or
+                absent_over_time(proxmox_storage_used[15m])
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+        notification_settings:
+          receiver: homelab-mail
+        annotations:
+          summary: >-
+            No Proxmox metrics for 15 minutes (metric server, Alloy gateway,
+            or metric names changed by a Proxmox update)

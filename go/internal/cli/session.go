@@ -22,6 +22,7 @@ type session struct {
 	host   string
 	node   string
 	api    *pve.Client
+	https  *pve.HTTPS // API transport (nil: pvesh over SSH)
 	ssh    *sshx.Client
 	sshErr error
 }
@@ -53,6 +54,7 @@ func (a *app) session(ctx context.Context) (*session, error) {
 		switch {
 		case err == nil:
 			primary = https
+			s.https = https
 		case a.opts.transport == "api":
 			return nil, err
 		default:

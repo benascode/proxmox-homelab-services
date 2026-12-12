@@ -42,7 +42,10 @@ type app struct {
 	sess   *session
 
 	opnsenseImage string
-	rotateToken   bool
+	// opnsenseManualImport skips the automatic config import.
+	opnsenseManualImport bool
+	ansibleKeyFile       string
+	rotateToken          bool
 }
 
 // Execute runs the CLI and returns the process exit code.
@@ -93,7 +96,7 @@ customisation, OPNsense image, commands inside the runner container) use SSH.
 	_ = root.MarkPersistentFlagFilename("config", "yml", "yaml")
 	_ = root.MarkPersistentFlagFilename("ssh-key")
 
-	root.AddCommand(a.pveCommand(), a.infraCommand(), a.metricsCommand(), a.ciCommand(), a.toolsCommand(), a.guestCommand(), a.opnsenseAPICommand())
+	root.AddCommand(a.pveCommand(), a.infraCommand(), a.metricsCommand(), a.ciCommand(), a.toolsCommand(), a.guestCommand(), a.opnsenseAPICommand(), a.wireguardCommand())
 	return root
 }
 

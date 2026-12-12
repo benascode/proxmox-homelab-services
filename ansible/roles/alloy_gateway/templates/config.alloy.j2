@@ -1,7 +1,8 @@
 // {{ ansible_managed }}
 //
-// Alloy gateway: the only place that knows the storage backends.
-//   Proxmox (OTLP/HTTP)         -> batch -> Mimir (OTLP endpoint)
+// Alloy gateway: the only place that knows the storage backends. All
+// receivers use TLS with the lab certificate.
+//   Proxmox (OTLP/HTTPS)        -> batch -> Mimir (OTLP endpoint)
 //   Agents (Prometheus RW)      ----------> Mimir (remote write)
 //   Agents (Loki push)          ----------> Loki
 //   Own journal and host metrics are shipped the same way.
@@ -10,9 +11,19 @@
 otelcol.receiver.otlp "default" {
   http {
     endpoint = "0.0.0.0:{{ alloy_gateway_otlp_http_port }}"
+    tls {
+      cert_file   = "{{ alloy_gateway_cert_dir }}/cert.pem"
+      key_file    = "{{ alloy_gateway_cert_dir }}/key.pem"
+      min_version = "{{ alloy_gateway_otlp_tls_min }}"
+    }
   }
   grpc {
     endpoint = "0.0.0.0:{{ alloy_gateway_otlp_grpc_port }}"
+    tls {
+      cert_file   = "{{ alloy_gateway_cert_dir }}/cert.pem"
+      key_file    = "{{ alloy_gateway_cert_dir }}/key.pem"
+      min_version = "{{ alloy_gateway_otlp_tls_min }}"
+    }
   }
   output {
     metrics = [otelcol.processor.memory_limiter.default.input]
@@ -54,6 +65,11 @@ prometheus.receive_http "agents" {
   http {
     listen_address = "0.0.0.0"
     listen_port    = {{ alloy_gateway_metrics_port }}
+    tls {
+      cert_file   = "{{ alloy_gateway_cert_dir }}/cert.pem"
+      key_file    = "{{ alloy_gateway_cert_dir }}/key.pem"
+      min_version = "{{ alloy_gateway_http_tls_min }}"
+    }
   }
   forward_to = [prometheus.remote_write.mimir.receiver]
 }
@@ -69,6 +85,11 @@ loki.source.api "agents" {
   http {
     listen_address = "0.0.0.0"
     listen_port    = {{ alloy_gateway_logs_port }}
+    tls {
+      cert_file   = "{{ alloy_gateway_cert_dir }}/cert.pem"
+      key_file    = "{{ alloy_gateway_cert_dir }}/key.pem"
+      min_version = "{{ alloy_gateway_http_tls_min }}"
+    }
   }
   // Keep the agents' timestamps (replayed or delayed batches).
   use_incoming_timestamp = true
@@ -115,4 +136,27 @@ prometheus.relabel "instance" {
     target_label = "instance"
     replacement  = "{{ inventory_hostname }}"
   }
+}
+
+// ---- Probes of the web UIs and TLS services -----------------------------
+prometheus.exporter.blackbox "services" {
+  config = {{ alloy_gateway_blackbox_config | to_json }}
+{% for p in alloy_gateway_probes if p.group is not defined or groups.get(p.group) %}
+{%   if p.group is defined %}
+{%     set first = groups[p.group][0] %}
+{%     set host = ((hostvars[first].dns_names | default([])) + [first]) | first ~ '.' ~ pki_domain %}
+{%   endif %}
+  target {
+    name    = "{{ p.name }}"
+    address = "{{ p.target | replace('{host}', host | default('')) }}"
+    module  = "{{ p.module }}"
+    labels  = { probe = "{{ p.name }}" }
+  }
+{% endfor %}
+}
+
+prometheus.scrape "probes" {
+  targets         = prometheus.exporter.blackbox.services.targets
+  forward_to      = [prometheus.remote_write.mimir.receiver]
+  scrape_interval = "{{ alloy_gateway_probe_interval }}"
 }

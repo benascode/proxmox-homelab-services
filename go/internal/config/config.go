@@ -5,8 +5,10 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -69,8 +71,55 @@ type OPNsense struct {
 	Cores    int    `yaml:"cores"`
 	DiskSize int    `yaml:"disk_size"`
 	// LANAddress is the firewall's address in the LAN; DNSNames resolve to it.
-	LANAddress string   `yaml:"lan_address"`
-	DNSNames   []string `yaml:"dns_names"`
+	LANAddress string `yaml:"lan_address"`
+	// DMZAddress is the firewall's address in the DMZ with prefix length;
+	// DMZBridge the bridge of that network, WANBridge the host's uplink
+	// bridge (default vmbr0).
+	DMZAddress string    `yaml:"dmz_address"`
+	DMZBridge  string    `yaml:"dmz_bridge"`
+	WANBridge  string    `yaml:"wan_bridge"`
+	DNSNames   []string  `yaml:"dns_names"`
+	WireGuard  WireGuard `yaml:"wireguard"`
+}
+
+// WireGuard describes the VPN on OPNsense (values must match the server
+// and peer in the OPNsense config).
+type WireGuard struct {
+	Network     string   `yaml:"network"`      // tunnel network; the firewall has its first address
+	Port        int      `yaml:"port"`         // UDP port on the WAN address
+	PeerAddress string   `yaml:"peer_address"` // tunnel address of the admin peer
+	Routes      []string `yaml:"routes"`       // lab networks the peer routes through the tunnel
+}
+
+// Parsed returns the checked values: tunnel network, server and peer
+// address and the routed networks.
+func (w WireGuard) Parsed() (network netip.Prefix, server, peer netip.Addr, routes []netip.Prefix, err error) {
+	network, err = netip.ParsePrefix(w.Network)
+	if err != nil || !network.Addr().Is4() || network != network.Masked() || network.Bits() > 30 || network.Bits() < 16 {
+		return network, server, peer, nil, fmt.Errorf("opnsense.wireguard.network: %q is not an IPv4 network from /16 to /30", w.Network)
+	}
+	server = network.Addr().Next()
+	peer, err = netip.ParseAddr(w.PeerAddress)
+	if err != nil || !network.Contains(peer) || peer == server || peer == network.Addr() {
+		return network, server, peer, nil, fmt.Errorf("opnsense.wireguard.peer_address: %q is not a host address in %s other than %s", w.PeerAddress, network, server)
+	}
+	if w.Port < 1 || w.Port > 65535 {
+		return network, server, peer, nil, fmt.Errorf("opnsense.wireguard.port: %d is not a port", w.Port)
+	}
+	if len(w.Routes) == 0 {
+		return network, server, peer, nil, errors.New("opnsense.wireguard.routes must not be empty")
+	}
+	for _, r := range w.Routes {
+		p, err := netip.ParsePrefix(r)
+		if err != nil || !p.Addr().Is4() || p != p.Masked() || p.Bits() < 8 {
+			return network, server, peer, nil, fmt.Errorf("opnsense.wireguard.routes: %q is not an IPv4 network of /8 or smaller (no default route: the peer only reaches the lab)", r)
+		}
+		if p.Overlaps(network) {
+			return network, server, peer, nil, fmt.Errorf("opnsense.wireguard.routes: %q overlaps the tunnel network %s", r, network)
+		}
+		routes = append(routes, p)
+	}
+	return network, server, peer, routes, nil
 }
 
 // Runner describes the self-hosted CI runner container.
@@ -110,6 +159,9 @@ type Container struct {
 	IPAddress string   `yaml:"ip_address"`
 	Groups    []string `yaml:"groups"`
 	DNSNames  []string `yaml:"dns_names"` // extra names next to the hostname
+	// Protection: Proxmox refuses to delete the container (data OpenTofu
+	// cannot recreate); "Deploy → destroy" leaves it out.
+	Protection bool `yaml:"protection"`
 }
 
 // VM is one OpenTofu-managed virtual machine.
@@ -186,9 +238,54 @@ func (i *Infrastructure) validate() error {
 			errs = append(errs, errors.New("backup.keep_daily must be at least 1, keep_weekly not negative"))
 		}
 	}
+	// Optional in the declaration; the commands that need it (wireguard,
+	// pve harden) report it missing.
+	if i.OPNsense.WireGuard.Network != "" {
+		if _, _, _, _, err := i.OPNsense.WireGuard.Parsed(); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	for _, b := range i.Network.Bridges {
-		if b.Name == "" || b.Name == "vmbr0" {
-			errs = append(errs, fmt.Errorf("invalid bridge name %q (vmbr0 is the WAN bridge)", b.Name))
+		if b.Name == "" || b.Name == i.OPNsense.wanBridge() {
+			errs = append(errs, fmt.Errorf("invalid bridge name %q (%s is the WAN bridge)", b.Name, i.OPNsense.wanBridge()))
+		}
+	}
+	// Static IPv4 addresses only (no DHCP in the lab; OpenTofu sets ipv4).
+	static := func(a string) bool {
+		p, err := netip.ParsePrefix(a)
+		return err == nil && p.Addr().Is4()
+	}
+	for k, ct := range i.Containers {
+		if !static(ct.IPAddress) {
+			errs = append(errs, fmt.Errorf("containers.%s.ip_address: %q is not a static IPv4 address with prefix length (the lab has no DHCP)", k, ct.IPAddress))
+		}
+	}
+	for k, vm := range i.VirtualMachines {
+		if !static(vm.IPAddress) {
+			errs = append(errs, fmt.Errorf("virtual_machines.%s.ip_address: %q is not a static IPv4 address with prefix length (the lab has no DHCP)", k, vm.IPAddress))
+		}
+	}
+	for _, nic := range i.Runner.Interfaces {
+		if !static(nic.IPAddress) {
+			errs = append(errs, fmt.Errorf("runner.interfaces: %q is not a static IPv4 address with prefix length (the lab has no DHCP)", nic.IPAddress))
+		}
+	}
+	if i.OPNsense.LANAddress != "" || i.OPNsense.DMZAddress != "" {
+		topo, err := i.Topology()
+		if err != nil {
+			errs = append(errs, err)
+		} else if i.OPNsense.WireGuard.Network != "" {
+			if wgNet, _, _, routes, err := i.OPNsense.WireGuard.Parsed(); err == nil {
+				for name, n := range map[string]netip.Prefix{"LAN": topo.LAN.Masked(), "DMZ": topo.DMZ.Masked()} {
+					if wgNet.Overlaps(n) {
+						errs = append(errs, fmt.Errorf("opnsense.wireguard.network: %s overlaps the %s %s", wgNet, name, n))
+					}
+				}
+				// The peer resolves through the firewall's LAN address.
+				if !slices.ContainsFunc(routes, func(r netip.Prefix) bool { return r.Contains(topo.LAN.Addr()) }) {
+					errs = append(errs, fmt.Errorf("opnsense.wireguard.routes must include the LAN address %s (the DNS server of the peer)", topo.LAN.Addr()))
+				}
+			}
 		}
 	}
 	return errors.Join(errs...)

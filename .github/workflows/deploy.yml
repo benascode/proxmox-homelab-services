@@ -1,8 +1,8 @@
 ---
 # Plans, applies or destroys the lab on the self-hosted runner in the
 # Proxmox LAN (GitHub-hosted runners cannot reach the host). Apply also
-# configures all guests with Ansible and registers the Alloy gateway as
-# OpenTelemetry metric server. State: PostgreSQL on the runner container
+# configures all guests with Ansible, registers the Alloy gateway as
+# OpenTelemetry metric server and checks that its metrics arrive. State: PostgreSQL on the runner container
 # (pvelabctl pve state-db), encrypted by OpenTofu with STATE_PASSPHRASE.
 name: Deploy
 
@@ -14,6 +14,10 @@ on:
         type: choice
         required: true
         options: [plan, apply, destroy]
+      rebuild_kubernetes:
+        description: Recreate the Kubernetes VMs (new cluster; plan/apply only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -128,13 +132,22 @@ jobs:
             echo "TF_VAR_ansible_ssh_key_file=$HOME/.ssh/ansible_id_ed25519"
           } >> "$GITHUB_ENV"
       - name: tofu init
-        run: tofu -chdir=terraform init -lockfile=readonly
+        run: tofu -chdir=tofu init -lockfile=readonly
       - name: tofu plan
         if: inputs.action != 'destroy'
-        run: tofu -chdir=terraform plan -out=tfplan
+        env:
+          REBUILD_KUBERNETES: ${{ inputs.rebuild_kubernetes }}
+        run: |
+          replace=()
+          if [ "$REBUILD_KUBERNETES" = "true" ]; then
+            # Separate step: a failing helper stops the run (set -e).
+            args="$("$RUNNER_TEMP/pvelabctl" ci tofu-replace --group k8s)"
+            mapfile -t replace <<<"$args"
+          fi
+          tofu -chdir=tofu plan "${replace[@]}" -out=tfplan
       - name: tofu apply
         if: inputs.action == 'apply'
-        run: tofu -chdir=terraform apply -parallelism=1 tfplan
+        run: tofu -chdir=tofu apply -parallelism=1 tfplan
       # Right after the apply: addresses may have changed even if a later
       # step fails. Read by the workflow "Renew certificates".
       - name: Keep the inventory
@@ -164,11 +177,27 @@ jobs:
       - name: Register Proxmox metric server (OpenTelemetry)
         if: inputs.action == 'apply'
         run: '"$RUNNER_TEMP/pvelabctl" metrics register'
+      # Proxmox sends over HTTPS and checks the gateway certificate: the
+      # series only arrive if the host trusts the lab CA (pve harden).
+      - name: Check the Proxmox metrics
+        if: inputs.action == 'apply'
+        run: '"$RUNNER_TEMP/pvelabctl" metrics check --ca "$HOME/.cache/pvelab/homelab-root-ca.pem"'
+      # Read-only: differences to "pvelabctl pve harden" become warnings.
+      - name: Check the host hardening
+        if: inputs.action != 'destroy'
+        env:
+          ADMIN_ALLOWED_SOURCES: ${{ secrets.ADMIN_ALLOWED_SOURCES }}
+        run: '"$RUNNER_TEMP/pvelabctl" ci host-check'
       - name: tofu destroy
         if: inputs.action == 'destroy'
+        # Protected containers (Vault, Mimir, Loki: data OpenTofu cannot
+        # recreate) are kept; "pvelabctl pve teardown" removes everything.
         run: |
-          tofu -chdir=terraform destroy -auto-approve
+          exclude=()
+          args="$("$RUNNER_TEMP/pvelabctl" ci tofu-exclude-protected)"
+          [ -z "$args" ] || mapfile -t exclude <<<"$args"
+          tofu -chdir=tofu destroy -auto-approve "${exclude[@]}"
           rm -f "$HOME/.cache/pvelab/hosts.yml"
       - name: Remove secrets from the runner
         if: always()
-        run: rm -f "$RUNNER_TEMP/pvelabctl" terraform/tfplan
+        run: rm -f "$RUNNER_TEMP/pvelabctl" tofu/tfplan

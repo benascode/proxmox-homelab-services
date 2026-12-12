@@ -104,10 +104,13 @@ func (c *Client) FindGuest(ctx context.Context, vmid int) (*Guest, error) {
 	return nil, nil
 }
 
-// DestroyGuest stops and purges a VM or container; missing guests are
-// skipped and reported as false.
+// DestroyGuest stops and purges a VM or container (callers confirm
+// first); a protection flag is removed before.
 func (c *Client) DestroyGuest(ctx context.Context, g Guest) error {
 	base := fmt.Sprintf("/nodes/%s/%s/%d", g.Node, g.Type, g.VMID)
+	if err := c.Put(ctx, base+"/config", url.Values{"protection": {"0"}}); err != nil {
+		return fmt.Errorf("unprotect %s %d: %w", g.Type, g.VMID, err)
+	}
 	if g.Status == "running" {
 		if err := c.Task(ctx, "POST", g.Node, base+"/status/stop", nil); err != nil {
 			return fmt.Errorf("stop %s %d: %w", g.Type, g.VMID, err)

@@ -81,10 +81,10 @@ validate:lint:
   script:
     - (cd go && golangci-lint run ./...)
     - yamllint -s .
-    - tofu fmt -check -recursive terraform
-    - tofu -chdir=terraform init -backend=false -lockfile=readonly
-    - tofu -chdir=terraform validate
-    - (cd terraform && tflint --init && tflint -f compact)
+    - tofu fmt -check -recursive tofu
+    - tofu -chdir=tofu init -backend=false -lockfile=readonly
+    - tofu -chdir=tofu validate
+    - (cd tofu && tflint --init && tflint -f compact)
     - (cd ansible && ansible-lint)
     - (cd ansible && ansible-playbook --syntax-check -i localhost, playbooks/site.yml playbooks/renew-certs.yml)
 
@@ -101,8 +101,8 @@ validate:test:
     # The tests mock their own node; a PVE_NODE of the run must not leak in.
     - unset PVE_NODE TF_VAR_pve_node
     - go -C go test ./...
-    - tofu -chdir=terraform init -backend=false -lockfile=readonly
-    - tofu -chdir=terraform test
+    - tofu -chdir=tofu init -backend=false -lockfile=readonly
+    - tofu -chdir=tofu test
 
 # --- apply / deploy (main only) ----------------------------------------------
 # Plan and apply in one job: the plan file contains secrets and must not
@@ -119,14 +119,21 @@ tofu:apply:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   script:
     - export TF_VAR_pve_node="${PVE_NODE:-}"
-    - tofu -chdir=terraform init -lockfile=readonly
-    - tofu -chdir=terraform plan -out=tfplan
-    - tofu -chdir=terraform apply -parallelism=1 tfplan
+    - tofu -chdir=tofu init -lockfile=readonly
+    # Variable REBUILD_KUBERNETES=true (run pipeline): new Kubernetes VMs.
+    - |
+      replace=()
+      if [ "${REBUILD_KUBERNETES:-}" = "true" ]; then
+        args="$("$PVELABCTL" ci tofu-replace --group k8s)"
+        mapfile -t replace <<<"$args"
+      fi
+      tofu -chdir=tofu plan "${replace[@]}" -out=tfplan
+    - tofu -chdir=tofu apply -parallelism=1 tfplan
     # Kept for the scheduled certificate renewal (pki:renew), right after
     # the apply: addresses may have changed even if a later job fails.
     - install -D -m 0600 ansible/inventory/hosts.yml "$HOME/.cache/pvelab/hosts.yml"
   after_script:
-    - rm -f terraform/tfplan
+    - rm -f tofu/tfplan
   artifacts:
     paths: [ansible/inventory/hosts.yml]
     expire_in: 1 day
@@ -148,6 +155,8 @@ ansible:deploy:
   script:
     - (cd ansible && ansible-playbook -i inventory/hosts.yml playbooks/site.yml)
     - '"$PVELABCTL" metrics register'
+    - '"$PVELABCTL" metrics check --ca "$HOME/.cache/pvelab/homelab-root-ca.pem"'
+    - '"$PVELABCTL" ci host-check'
 
 # --- destroy (manual) ---------------------------------------------------------
 tofu:destroy:
@@ -162,8 +171,13 @@ tofu:destroy:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       when: manual
   script:
-    - tofu -chdir=terraform init -lockfile=readonly
-    - tofu -chdir=terraform destroy -auto-approve
+    - tofu -chdir=tofu init -lockfile=readonly
+    # Protected containers (Vault, Mimir, Loki) are kept.
+    - |
+      exclude=()
+      args="$("$PVELABCTL" ci tofu-exclude-protected)"
+      [ -z "$args" ] || mapfile -t exclude <<<"$args"
+      tofu -chdir=tofu destroy -auto-approve "${exclude[@]}"
     - rm -f "$HOME/.cache/pvelab/hosts.yml"
 
 # --- certificate renewal (scheduled) ----------------------------------------

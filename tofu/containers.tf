@@ -11,10 +11,14 @@ resource "proxmox_virtual_environment_container" "ct" {
   node_name      = local.target_node
   vm_id          = each.value.vmid
   description    = "Managed by OpenTofu (${each.key})"
-  tags           = sort(concat(["homelab", "terraform"], lookup(each.value, "groups", [])))
+  tags           = sort(concat(["homelab", "tofu"], lookup(each.value, "groups", [])))
   unprivileged   = true
   start_on_boot  = true
   timeout_create = 600
+  # Guests with data OpenTofu cannot recreate ("protection: true" in the
+  # declaration): Proxmox refuses to delete them, also a replacement in a
+  # plan. Remove the flag in the declaration first to rebuild one.
+  protection = lookup(each.value, "protection", false)
 
   cpu {
     cores = each.value.cores

@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -22,7 +23,8 @@ type HTTPS struct {
 	base   string
 	client *http.Client
 
-	token string // "user@realm!id=secret" (API token auth)
+	token string                 // "user@realm!id=secret" (API token auth)
+	pin   atomic.Pointer[string] // pinned SHA-256 (hex), if any
 	// ticket auth (root@pam password login)
 	ticket string
 	csrf   string
@@ -57,7 +59,9 @@ func NewHTTPS(host string, opts HTTPSOptions) (*HTTPS, error) {
 		return nil, fmt.Errorf("invalid Proxmox API URL %q", host)
 	}
 	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	h := &HTTPS{base: base}
 	if fp := normalizeFingerprint(opts.Fingerprint); fp != "" {
+		h.pin.Store(&fp)
 		// Verification is done by pinning instead of the CA chain;
 		// VerifyConnection also runs for resumed sessions.
 		tlsCfg.InsecureSkipVerify = true
@@ -66,7 +70,7 @@ func NewHTTPS(host string, opts HTTPSOptions) (*HTTPS, error) {
 				return errCertificate
 			}
 			sum := sha256.Sum256(cs.PeerCertificates[0].Raw)
-			if hex.EncodeToString(sum[:]) != fp {
+			if hex.EncodeToString(sum[:]) != *h.pin.Load() {
 				return fmt.Errorf("%w: fingerprint mismatch", errCertificate)
 			}
 			return nil
@@ -78,13 +82,27 @@ func NewHTTPS(host string, opts HTTPSOptions) (*HTTPS, error) {
 	if timeout == 0 {
 		timeout = 60 * time.Second
 	}
-	return &HTTPS{
-		base: base,
-		client: &http.Client{
-			Timeout:   timeout,
-			Transport: &http.Transport{TLSClientConfig: tlsCfg, Proxy: http.ProxyFromEnvironment},
-		},
-	}, nil
+	h.client = &http.Client{
+		Timeout:   timeout,
+		Transport: &http.Transport{TLSClientConfig: tlsCfg, Proxy: http.ProxyFromEnvironment},
+	}
+	return h, nil
+}
+
+// Repin replaces the pinned certificate (DER) after pvelabctl installed a
+// new one itself; open connections are closed. Returns the new
+// fingerprint, or "" if this transport does not pin.
+func (h *HTTPS) Repin(der []byte) string {
+	if h.pin.Load() == nil {
+		return ""
+	}
+	sum := sha256.Sum256(der)
+	fp := hex.EncodeToString(sum[:])
+	h.pin.Store(&fp)
+	if tr, ok := h.client.Transport.(*http.Transport); ok {
+		tr.CloseIdleConnections()
+	}
+	return fp
 }
 
 // ServerFingerprint returns the SHA-256 fingerprint (hex with colons) of

@@ -8,3 +8,11 @@ headlamp_node_port: 30080
 headlamp_tls_secret: headlamp-tls
 headlamp_cert_dir: /etc/ssl/headlamp
 headlamp_values_file: /etc/kubernetes/headlamp-values.yaml
+headlamp_accounts_file: /etc/kubernetes/headlamp-accounts.yaml
+# Label of the account objects (removed accounts are pruned by it).
+headlamp_accounts_label: pvelab.homelab/headlamp-account
+# Log-in accounts (token: kubectl -n headlamp create token <name>). The
+# Headlamp pod itself gets no cluster rights: it acts with the user token.
+headlamp_accounts:
+  - {name: headlamp-viewer, cluster_role: view}
+  - {name: headlamp-admin, cluster_role: cluster-admin}

@@ -55,6 +55,15 @@
       ansible.builtin.include_role:
         name: opnsense_cert
 
+- name: Alloy gateway certificate
+  hosts: alloy_gateway
+  gather_facts: false
+  tasks:
+    - name: Renew the certificate
+      ansible.builtin.include_role:
+        name: alloy_gateway
+        tasks_from: cert.yml
+
 - name: Mimir server certificate
   hosts: mimir
   gather_facts: false

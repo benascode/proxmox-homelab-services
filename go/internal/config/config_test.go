@@ -37,16 +37,20 @@ containers:
   a:
     vmid: 1
     template: "local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst"
+    ip_address: "10.10.10.101/24"
   b:
     vmid: 2
     template: local:vztmpl/debian-13-standard_13.1-1_amd64.tar.zst
+    ip_address: "10.10.10.102/24"
   c:
     vmid: 5
     template: "local:vztmpl/alpine-3.22-default_20250617_amd64.tar.xz"
+    ip_address: "10.10.10.105/24"
 virtual_machines:
   vm:
     vmid: 3
     target_template: 100        # template id
+    ip_address: "10.10.10.103/24"
 `
 
 func write(t *testing.T, content string) string {
@@ -215,5 +219,66 @@ func TestBuiltin(t *testing.T) {
 	}
 	if _, src, err := infra.OPNsenseConfig(); err != nil || src != "built-in copy" {
 		t.Fatalf("builtin OPNsense: %q %v", src, err)
+	}
+}
+
+func TestWireGuardDeclaration(t *testing.T) {
+	ok := WireGuard{Network: "10.10.30.0/24", Port: 51820, PeerAddress: "10.10.30.2", Routes: []string{"10.10.10.0/24"}}
+	n, server, peer, routes, err := ok.Parsed()
+	if err != nil || n.String() != "10.10.30.0/24" || server.String() != "10.10.30.1" || peer.String() != "10.10.30.2" || len(routes) != 1 {
+		t.Fatalf("Parsed = %v %v %v %v %v", n, server, peer, routes, err)
+	}
+	for name, mod := range map[string]func(*WireGuard){
+		"empty":                 func(w *WireGuard) { w.Network = "" },
+		"host bits":             func(w *WireGuard) { w.Network = "10.10.30.1/24" },
+		"peer outside":          func(w *WireGuard) { w.PeerAddress = "10.10.31.2" },
+		"peer = server":         func(w *WireGuard) { w.PeerAddress = "10.10.30.1" },
+		"port":                  func(w *WireGuard) { w.Port = 0 },
+		"no routes":             func(w *WireGuard) { w.Routes = nil },
+		"default route":         func(w *WireGuard) { w.Routes = []string{"0.0.0.0/0"} },
+		"route overlaps tunnel": func(w *WireGuard) { w.Routes = []string{"10.10.0.0/16"} },
+		"tunnel too big":        func(w *WireGuard) { w.Network = "10.0.0.0/8"; w.PeerAddress = "10.0.0.2" },
+		"bad route":             func(w *WireGuard) { w.Routes = []string{"10.10.10.1/24"} },
+		"IPv6 route":            func(w *WireGuard) { w.Routes = []string{"10.10.10.0/24", "fd00::/64"} },
+	} {
+		w := ok
+		mod(&w)
+		if _, _, _, _, err := w.Parsed(); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+func TestValidateRejectsDHCP(t *testing.T) {
+	path := write(t, strings.Replace(sample, `ip_address: "10.10.10.101/24"`, `ip_address: "dhcp"`, 1))
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "no DHCP") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestValidateIPv4Only(t *testing.T) {
+	path := write(t, strings.Replace(sample, `ip_address: "10.10.10.101/24"`, `ip_address: "fd00::101/64"`, 1))
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "IPv4") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// The VPN must not overlap LAN or DMZ and must route the peer's resolver.
+func TestValidateWireGuardAgainstTopology(t *testing.T) {
+	for name, mod := range map[string]func(*Infrastructure){
+		"tunnel in the DMZ": func(i *Infrastructure) {
+			i.OPNsense.WireGuard.Network = "10.10.20.0/26"
+			i.OPNsense.WireGuard.PeerAddress = "10.10.20.2"
+		},
+		"resolver unrouted": func(i *Infrastructure) { i.OPNsense.WireGuard.Routes = []string{"10.10.20.0/24"} },
+	} {
+		infra, err := Load(filepath.Join("..", "..", "..", "config", "infrastructure.yml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		mod(infra)
+		if err := infra.validate(); err == nil {
+			t.Errorf("%s accepted", name)
+		}
 	}
 }

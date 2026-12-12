@@ -13,7 +13,7 @@ resource "proxmox_virtual_environment_vm" "vm" {
   vm_id       = each.value.vmid
   name        = each.value.hostname
   description = "Managed by OpenTofu (${each.key})"
-  tags        = sort(concat(["homelab", "terraform"], lookup(each.value, "groups", [])))
+  tags        = sort(concat(["homelab", "tofu"], lookup(each.value, "groups", [])))
 
   # Long disk operations on slow storage otherwise end in HTTP 596.
   timeout_create = 1200
@@ -62,6 +62,8 @@ resource "proxmox_virtual_environment_vm" "vm" {
     datastore_id = local.infra.proxmox.vm_storage
     interface    = "scsi0"
     size         = lookup(each.value, "disk_size", 10)
+    # Freed blocks go back to the thin pool (fstrim in the guest).
+    discard = "on"
   }
 
   network_device {

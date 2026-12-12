@@ -125,6 +125,14 @@ run "generates_inventory" {
     condition     = tolist(local.inventory.all.hosts["nginx-lxc"].dns_names) == tolist(["www"]) && length(local.inventory.all.hosts["debian-vm"].dns_names) == 0 && local.inventory.all.vars.dns_domain == "home.arpa"
     error_message = "inventory must carry dns_names and dns_domain"
   }
+
+  assert {
+    condition = (local.inventory.all.vars.lab_opnsense_lan_address == "10.10.10.1" &&
+      local.inventory.all.vars.lab_lan_network == "10.10.10.0/24" &&
+      local.inventory.all.vars.lab_dmz_network == "10.10.20.0/24" &&
+    local.inventory.all.vars.lab_vpn_network == "10.10.30.0/24")
+    error_message = "inventory must carry the lab networks of the declaration"
+  }
 }
 
 run "rejects_invalid_api_url" {
@@ -194,6 +202,16 @@ run "requires_pve_node_on_several_nodes" {
     values = {
       names = ["pve-a", "pve-b"]
     }
+  }
+
+  expect_failures = [terraform_data.target_node]
+}
+
+run "rejects_dhcp_address" {
+  command = plan
+
+  variables {
+    infrastructure_file = "tests/fixtures/infrastructure-dhcp.yml"
   }
 
   expect_failures = [terraform_data.target_node]

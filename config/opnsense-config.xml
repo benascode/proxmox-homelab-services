@@ -6,10 +6,12 @@
   </sysctl>
   <system>
     <optimization>normal</optimization>
-    <hostname>opnsense</hostname>
-    <domain>home.arpa</domain>
+    <hostname>@HOSTNAME@</hostname>
+    <domain>@DOMAIN@</domain>
     <dnsallowoverride>1</dnsallowoverride>
     <dnsallowoverride_exclude/>
+    <nextuid>2001</nextuid>
+    <nextgid>2000</nextgid>
     <group uuid="bc7ba238-6335-475b-a948-d595c4167f53">
       <gid>1999</gid>
       <name>admins</name>
@@ -33,15 +35,35 @@
       <landing_page/>
       <comment/>
       <email/>
+      <apikeys/>
+      <priv/>
+      <language/>
+      <descr>System Administrator</descr>
+      <dashboard/>
+    </user>
+    <user uuid="204036d7-88b5-5f80-b539-a08dd82acdad">
+      <uid>2000</uid>
+      <name>pvelab</name>
+      <disabled>0</disabled>
+      <scope>user</scope>
+      <expires/>
+      <authorizedkeys/>
+      <otp_seed/>
+      <shell/>
+      <password>@PVELAB_PASSWORD_HASH@</password>
+      <pwd_changed_at/>
+      <landing_page/>
+      <comment>Automation (pvelabctl): web GUI certificate, Unbound host overrides</comment>
+      <email/>
       <apikeys>
         <item>
           <key>@API_KEY@</key>
           <secret>@API_SECRET_HASH@</secret>
         </item>
       </apikeys>
-      <priv/>
+      <priv>page-system-camanager,page-system-certmanager,page-status-services,page-services-unbound</priv>
       <language/>
-      <descr>System Administrator</descr>
+      <descr>pvelab automation</descr>
       <dashboard/>
     </user>
     <timezone>Etc/UTC</timezone>
@@ -49,6 +71,7 @@
     <webgui>
       <protocol>https</protocol>
       <ssl-certref>69b7de1352b79</ssl-certref>
+      <noantilockout>1</noantilockout>
     </webgui>
     <disablenatreflection>yes</disablenatreflection>
     <usevirtualterminal>1</usevirtualterminal>
@@ -76,9 +99,9 @@
     </firmware>
     <dnsserver>1.1.1.1</dnsserver>
     <language>en_US</language>
-    <primaryconsole/>
-    <secondaryconsole/>
-    <serialspeed/>
+    <primaryconsole>serial</primaryconsole>
+    <secondaryconsole>video</secondaryconsole>
+    <serialspeed>115200</serialspeed>
     <serialusb/>
   </system>
   <interfaces>
@@ -100,8 +123,8 @@
       <enable>1</enable>
       <lock>1</lock>
       <spoofmac/>
-      <ipaddr>10.10.10.1</ipaddr>
-      <subnet>24</subnet>
+      <ipaddr>@LAN_ADDRESS@</ipaddr>
+      <subnet>@LAN_PREFIX@</subnet>
     </lan>
     <lo0>
       <internal_dynamic>1</internal_dynamic>
@@ -121,12 +144,12 @@
       <enable>1</enable>
       <lock>1</lock>
       <spoofmac/>
-      <ipaddr>10.10.20.1</ipaddr>
-      <subnet>24</subnet>
+      <ipaddr>@DMZ_ADDRESS@</ipaddr>
+      <subnet>@DMZ_PREFIX@</subnet>
     </opt1>
   </interfaces>
   <dnsmasq version="1.0.8" persisted_at="1773670434.80" description="Dnsmasq DNS and DHCP">
-    <enable>1</enable>
+    <enable>0</enable>
     <regdhcp>0</regdhcp>
     <regdhcpstatic>0</regdhcpstatic>
     <dhcpfirst>0</dhcpfirst>
@@ -154,9 +177,9 @@
       <local>1</local>
       <lease_max/>
       <authoritative>0</authoritative>
-      <default_fw_rules>1</default_fw_rules>
+      <default_fw_rules>0</default_fw_rules>
       <reply_delay/>
-      <enable_ra>1</enable_ra>
+      <enable_ra>0</enable_ra>
       <nosync>0</nosync>
       <log_dhcp>0</log_dhcp>
       <log_quiet>0</log_quiet>
@@ -167,126 +190,6 @@
     <outbound>
       <mode>automatic</mode>
     </outbound>
-    <rule uuid="f632f199-9078-4719-9329-748c91b6ab35">
-      <sequence>50</sequence>
-      <disabled>0</disabled>
-      <nordr>0</nordr>
-      <interface/>
-      <ipprotocol/>
-      <protocol>tcp</protocol>
-      <source>
-        <network/>
-        <port/>
-        <not>0</not>
-      </source>
-      <destination>
-        <network>wanip</network>
-        <port>22</port>
-        <not>0</not>
-      </destination>
-      <target>10.10.10.100</target>
-      <local-port>22</local-port>
-      <poolopts/>
-      <log>0</log>
-      <category/>
-      <descr>Port Forwarding SSH</descr>
-      <tag/>
-      <tagged/>
-      <nosync>0</nosync>
-      <natreflection/>
-      <pass/>
-      <associated-rule-id/>
-      <created>
-        <username>root</username>
-        <time>1773672047.12</time>
-        <description>/api/api.php made changes</description>
-      </created>
-      <updated>
-        <username>root</username>
-        <time>1776344115.92</time>
-        <description>/api/api.php made changes</description>
-      </updated>
-    </rule>
-    <rule uuid="dce1d1bc-3eff-5f5b-a868-f0b44df2933d">
-      <sequence>150</sequence>
-      <disabled>0</disabled>
-      <nordr>0</nordr>
-      <interface/>
-      <ipprotocol/>
-      <protocol>tcp</protocol>
-      <source>
-        <network/>
-        <port/>
-        <not>0</not>
-      </source>
-      <destination>
-        <network>wanip</network>
-        <port>3389</port>
-        <not>0</not>
-      </destination>
-      <target>10.10.10.100</target>
-      <local-port>3389</local-port>
-      <poolopts/>
-      <log>0</log>
-      <category/>
-      <descr>Port Forwarding RDP</descr>
-      <tag/>
-      <tagged/>
-      <nosync>0</nosync>
-      <natreflection/>
-      <pass/>
-      <associated-rule-id/>
-      <created>
-        <username>root</username>
-        <time>1773672047.12</time>
-        <description>/api/api.php made changes</description>
-      </created>
-      <updated>
-        <username>root</username>
-        <time>1776344115.92</time>
-        <description>/api/api.php made changes</description>
-      </updated>
-    </rule>
-    <rule uuid="26e9e77a-eccb-49be-bd5f-763ebd839ef3">
-      <sequence>200</sequence>
-      <disabled>0</disabled>
-      <nordr>0</nordr>
-      <interface/>
-      <ipprotocol/>
-      <protocol>tcp</protocol>
-      <source>
-        <network/>
-        <port/>
-        <not>0</not>
-      </source>
-      <destination>
-        <network>wanip</network>
-        <port>3000</port>
-        <not>0</not>
-      </destination>
-      <target>10.10.20.150</target>
-      <local-port>3000</local-port>
-      <poolopts/>
-      <log>0</log>
-      <category/>
-      <descr>Port Forwarding Grafana</descr>
-      <tag/>
-      <tagged/>
-      <nosync>0</nosync>
-      <natreflection/>
-      <pass/>
-      <associated-rule-id/>
-      <created>
-        <username>root</username>
-        <time>1773775209.66</time>
-        <description>/api/api.php made changes</description>
-      </created>
-      <updated>
-        <username>root</username>
-        <time>1776344193.50</time>
-        <description>/api/api.php made changes</description>
-      </updated>
-    </rule>
     <rule uuid="695729a7-cb1e-4642-9ac7-ee3265e2678c">
       <sequence>100</sequence>
       <disabled>0</disabled>
@@ -304,7 +207,7 @@
         <port>8443</port>
         <not>0</not>
       </destination>
-      <target>10.10.20.100</target>
+      <target>@WEB_SERVER@</target>
       <local-port>443</local-port>
       <poolopts/>
       <log>0</log>
@@ -340,13 +243,42 @@
   <OPNsense>
     <wireguard>
       <client version="1.0.0" persisted_at="1773657503.33" description="WireGuard peer configuration">
-        <clients/>
+        <clients>
+          <client uuid="bef8058c-4cac-57e9-bd2d-aed758016430">
+            <enabled>1</enabled>
+            <name>admin</name>
+            <pubkey>@WG_PEER_PUBKEY@</pubkey>
+            <psk>@WG_PRESHARED_KEY@</psk>
+            <tunneladdress>@WG_PEER_TUNNEL@</tunneladdress>
+            <serveraddress/>
+            <serverport/>
+            <endpoint/>
+            <keepalive/>
+          </client>
+        </clients>
       </client>
       <general version="0.0.1" persisted_at="1773657503.33" description="WireGuard configuration">
-        <enabled>0</enabled>
+        <enabled>1</enabled>
       </general>
       <server version="1.0.1" persisted_at="1773657503.34" description="WireGuard instance configuration">
-        <servers/>
+        <servers>
+          <server uuid="fd4da860-501f-593c-9673-9a65a0e19a55">
+            <enabled>1</enabled>
+            <name>pvelab</name>
+            <instance>0</instance>
+            <pubkey>@WG_SERVER_PUBKEY@</pubkey>
+            <privkey>@WG_SERVER_PRIVKEY@</privkey>
+            <port>@WG_PORT@</port>
+            <mtu/>
+            <dns/>
+            <tunneladdress>@WG_SERVER_TUNNEL@</tunneladdress>
+            <disableroutes>0</disableroutes>
+            <gateway/>
+            <carp_depend_on/>
+            <peers>bef8058c-4cac-57e9-bd2d-aed758016430</peers>
+            <debug>0</debug>
+          </server>
+        </servers>
       </server>
     </wireguard>
     <IPsec version="1.0.5" persisted_at="1773657503.35" description="IPsec settings">
@@ -458,7 +390,44 @@
         <geoip>
           <url/>
         </geoip>
-        <aliases/>
+        <aliases>
+          <alias uuid="0b1d256e-8bab-5d3f-89fa-958c28df18be">
+            <enabled>1</enabled>
+            <name>FirewallAdminPorts</name>
+            <type>port</type>
+            <path_expression/>
+            <proto/>
+            <interface/>
+            <counters>0</counters>
+            <updatefreq/>
+            <content>22
+80
+443</content>
+            <password/>
+            <username/>
+            <authtype/>
+            <expire/>
+            <categories/>
+            <description>Firewall web GUI and SSH</description>
+          </alias>
+          <alias uuid="5f0c3b1e-7a2d-4c69-9e41-2b8d6a1f0c37">
+            <enabled>1</enabled>
+            <name>VPNRoutes</name>
+            <type>network</type>
+            <path_expression/>
+            <proto/>
+            <interface/>
+            <counters>0</counters>
+            <updatefreq/>
+            <content>@WG_ROUTES@</content>
+            <password/>
+            <username/>
+            <authtype/>
+            <expire/>
+            <categories/>
+            <description>Lab networks the VPN peer may reach (opnsense.wireguard.routes)</description>
+          </alias>
+        </aliases>
       </Alias>
       <Category version="1.0.0" persisted_at="1773657504.58" description="Firewall categories">
         <categories/>
@@ -521,118 +490,6 @@
             <shaper2/>
             <description>LAN allow all</description>
           </rule>
-          <rule uuid="9796c2ec-b7a3-49ef-9860-ad89f4308832">
-            <enabled>1</enabled>
-            <statetype>keep</statetype>
-            <state-policy/>
-            <sequence>350</sequence>
-            <action>pass</action>
-            <quick>1</quick>
-            <interfacenot>0</interfacenot>
-            <interface>wan</interface>
-            <direction>in</direction>
-            <ipprotocol>inet</ipprotocol>
-            <protocol>TCP</protocol>
-            <icmptype/>
-            <icmp6type/>
-            <source_net>any</source_net>
-            <source_not>0</source_not>
-            <source_port/>
-            <destination_net>10.10.10.100</destination_net>
-            <destination_not>0</destination_not>
-            <destination_port>22</destination_port>
-            <divert-to/>
-            <gateway/>
-            <replyto/>
-            <disablereplyto>0</disablereplyto>
-            <log>0</log>
-            <allowopts>0</allowopts>
-            <nosync>0</nosync>
-            <nopfsync>0</nopfsync>
-            <statetimeout/>
-            <udp-first/>
-            <udp-multiple/>
-            <udp-single/>
-            <max-src-nodes/>
-            <max-src-states/>
-            <max-src-conn/>
-            <max/>
-            <max-src-conn-rate/>
-            <max-src-conn-rates/>
-            <overload/>
-            <adaptivestart/>
-            <adaptiveend/>
-            <prio/>
-            <set-prio/>
-            <set-prio-low/>
-            <tag/>
-            <tagged/>
-            <tcpflags1/>
-            <tcpflags2/>
-            <tcpflags_any>0</tcpflags_any>
-            <categories/>
-            <sched/>
-            <tos/>
-            <shaper1/>
-            <shaper2/>
-            <description>WAN SSH to LAN</description>
-          </rule>
-          <rule uuid="5f0d59a4-b843-5942-938d-6a914e6d46b7">
-            <enabled>1</enabled>
-            <statetype>keep</statetype>
-            <state-policy/>
-            <sequence>360</sequence>
-            <action>pass</action>
-            <quick>1</quick>
-            <interfacenot>0</interfacenot>
-            <interface>wan</interface>
-            <direction>in</direction>
-            <ipprotocol>inet</ipprotocol>
-            <protocol>TCP</protocol>
-            <icmptype/>
-            <icmp6type/>
-            <source_net>any</source_net>
-            <source_not>0</source_not>
-            <source_port/>
-            <destination_net>10.10.10.100</destination_net>
-            <destination_not>0</destination_not>
-            <destination_port>3389</destination_port>
-            <divert-to/>
-            <gateway/>
-            <replyto/>
-            <disablereplyto>0</disablereplyto>
-            <log>0</log>
-            <allowopts>0</allowopts>
-            <nosync>0</nosync>
-            <nopfsync>0</nopfsync>
-            <statetimeout/>
-            <udp-first/>
-            <udp-multiple/>
-            <udp-single/>
-            <max-src-nodes/>
-            <max-src-states/>
-            <max-src-conn/>
-            <max/>
-            <max-src-conn-rate>10</max-src-conn-rate>
-            <max-src-conn-rates>60</max-src-conn-rates>
-            <overload/>
-            <adaptivestart/>
-            <adaptiveend/>
-            <prio/>
-            <set-prio/>
-            <set-prio-low/>
-            <tag/>
-            <tagged/>
-            <tcpflags1/>
-            <tcpflags2/>
-            <tcpflags_any>0</tcpflags_any>
-            <categories/>
-            <sched/>
-            <tos/>
-            <shaper1/>
-            <shaper2/>
-            <description>WAN RDP to LAN</description>
-          </rule>
           <rule uuid="3c25e31c-56a2-4d82-9340-937cf6d173b4">
             <enabled>1</enabled>
             <statetype>keep</statetype>
@@ -689,62 +546,6 @@
             <shaper2/>
             <description>DMZ allow Internet</description>
           </rule>
-          <rule uuid="8f9ec152-f8cb-4ccd-bda2-722726a001a7">
-            <enabled>1</enabled>
-            <statetype>keep</statetype>
-            <state-policy/>
-            <sequence>362</sequence>
-            <action>pass</action>
-            <quick>1</quick>
-            <interfacenot>0</interfacenot>
-            <interface>wan</interface>
-            <direction>in</direction>
-            <ipprotocol>inet</ipprotocol>
-            <protocol>TCP</protocol>
-            <icmptype/>
-            <icmp6type/>
-            <source_net>any</source_net>
-            <source_not>0</source_not>
-            <source_port/>
-            <destination_net>10.10.20.150</destination_net>
-            <destination_not>0</destination_not>
-            <destination_port>3000</destination_port>
-            <divert-to/>
-            <gateway/>
-            <replyto/>
-            <disablereplyto>0</disablereplyto>
-            <log>0</log>
-            <allowopts>0</allowopts>
-            <nosync>0</nosync>
-            <nopfsync>0</nopfsync>
-            <statetimeout/>
-            <udp-first/>
-            <udp-multiple/>
-            <udp-single/>
-            <max-src-nodes/>
-            <max-src-states/>
-            <max-src-conn/>
-            <max/>
-            <max-src-conn-rate/>
-            <max-src-conn-rates/>
-            <overload/>
-            <adaptivestart/>
-            <adaptiveend/>
-            <prio/>
-            <set-prio/>
-            <set-prio-low/>
-            <tag/>
-            <tagged/>
-            <tcpflags1/>
-            <tcpflags2/>
-            <tcpflags_any>0</tcpflags_any>
-            <categories/>
-            <sched/>
-            <tos/>
-            <shaper1/>
-            <shaper2/>
-            <description>WAN Grafana to DMZ</description>
-          </rule>
           <rule uuid="fc038700-6259-5b24-a107-2b4c77c74b5f">
             <enabled>1</enabled>
             <statetype>keep</statetype>
@@ -762,7 +563,7 @@
             <source_net>opt1</source_net>
             <source_not>0</source_not>
             <source_port/>
-            <destination_net>10.10.10.150</destination_net>
+            <destination_net>@ALLOY_GATEWAY@</destination_net>
             <destination_not>0</destination_not>
             <destination_port>3100</destination_port>
             <divert-to/>
@@ -818,7 +619,7 @@
             <source_net>opt1</source_net>
             <source_not>0</source_not>
             <source_port/>
-            <destination_net>10.10.10.150</destination_net>
+            <destination_net>@ALLOY_GATEWAY@</destination_net>
             <destination_not>0</destination_not>
             <destination_port>9090</destination_port>
             <divert-to/>
@@ -856,118 +657,6 @@
             <shaper1/>
             <shaper2/>
             <description>DMZ Alloy agents metrics to gateway</description>
-          </rule>
-          <rule uuid="1f54b322-5fc4-5ab1-a065-e86eee2938db">
-            <enabled>1</enabled>
-            <statetype>keep</statetype>
-            <state-policy/>
-            <sequence>367</sequence>
-            <action>pass</action>
-            <quick>1</quick>
-            <interfacenot>0</interfacenot>
-            <interface>opt1</interface>
-            <direction>in</direction>
-            <ipprotocol>inet</ipprotocol>
-            <protocol>TCP</protocol>
-            <icmptype/>
-            <icmp6type/>
-            <source_net>10.10.20.150</source_net>
-            <source_not>0</source_not>
-            <source_port/>
-            <destination_net>10.10.10.151</destination_net>
-            <destination_not>0</destination_not>
-            <destination_port>9009</destination_port>
-            <divert-to/>
-            <gateway/>
-            <replyto/>
-            <disablereplyto>0</disablereplyto>
-            <log>0</log>
-            <allowopts>0</allowopts>
-            <nosync>0</nosync>
-            <nopfsync>0</nopfsync>
-            <statetimeout/>
-            <udp-first/>
-            <udp-multiple/>
-            <udp-single/>
-            <max-src-nodes/>
-            <max-src-states/>
-            <max-src-conn/>
-            <max/>
-            <max-src-conn-rate/>
-            <max-src-conn-rates/>
-            <overload/>
-            <adaptivestart/>
-            <adaptiveend/>
-            <prio/>
-            <set-prio/>
-            <set-prio-low/>
-            <tag/>
-            <tagged/>
-            <tcpflags1/>
-            <tcpflags2/>
-            <tcpflags_any>0</tcpflags_any>
-            <categories/>
-            <sched/>
-            <tos/>
-            <shaper1/>
-            <shaper2/>
-            <description>Grafana to Mimir</description>
-          </rule>
-          <rule uuid="3e18aac8-ffe7-5fe0-b349-56d5bf01c206">
-            <enabled>1</enabled>
-            <statetype>keep</statetype>
-            <state-policy/>
-            <sequence>368</sequence>
-            <action>pass</action>
-            <quick>1</quick>
-            <interfacenot>0</interfacenot>
-            <interface>opt1</interface>
-            <direction>in</direction>
-            <ipprotocol>inet</ipprotocol>
-            <protocol>TCP</protocol>
-            <icmptype/>
-            <icmp6type/>
-            <source_net>10.10.20.150</source_net>
-            <source_not>0</source_not>
-            <source_port/>
-            <destination_net>10.10.10.152</destination_net>
-            <destination_not>0</destination_not>
-            <destination_port>3100</destination_port>
-            <divert-to/>
-            <gateway/>
-            <replyto/>
-            <disablereplyto>0</disablereplyto>
-            <log>0</log>
-            <allowopts>0</allowopts>
-            <nosync>0</nosync>
-            <nopfsync>0</nopfsync>
-            <statetimeout/>
-            <udp-first/>
-            <udp-multiple/>
-            <udp-single/>
-            <max-src-nodes/>
-            <max-src-states/>
-            <max-src-conn/>
-            <max/>
-            <max-src-conn-rate/>
-            <max-src-conn-rates/>
-            <overload/>
-            <adaptivestart/>
-            <adaptiveend/>
-            <prio/>
-            <set-prio/>
-            <set-prio-low/>
-            <tag/>
-            <tagged/>
-            <tcpflags1/>
-            <tcpflags2/>
-            <tcpflags_any>0</tcpflags_any>
-            <categories/>
-            <sched/>
-            <tos/>
-            <shaper1/>
-            <shaper2/>
-            <description>Grafana to Loki</description>
           </rule>
           <rule uuid="f49044dd-95f0-53d2-8c9d-f3182aedf3b4">
             <enabled>1</enabled>
@@ -1042,7 +731,7 @@
             <source_net>any</source_net>
             <source_not>0</source_not>
             <source_port/>
-            <destination_net>10.10.20.100</destination_net>
+            <destination_net>@WEB_SERVER@</destination_net>
             <destination_not>0</destination_not>
             <destination_port>443</destination_port>
             <divert-to/>
@@ -1080,6 +769,454 @@
             <shaper1/>
             <shaper2/>
             <description>WAN HTTPS to DMZ nginx</description>
+          </rule>
+          <rule uuid="813ecdfd-d852-5eeb-be8a-2ff84ea451da">
+            <enabled>1</enabled>
+            <statetype>keep</statetype>
+            <state-policy/>
+            <sequence>300</sequence>
+            <action>pass</action>
+            <quick>1</quick>
+            <interfacenot>0</interfacenot>
+            <interface>lan</interface>
+            <direction>in</direction>
+            <ipprotocol>inet</ipprotocol>
+            <protocol>TCP</protocol>
+            <icmptype/>
+            <icmp6type/>
+            <source_net>@ADMIN_DESKTOP@</source_net>
+            <source_not>0</source_not>
+            <source_port/>
+            <destination_net>(self)</destination_net>
+            <destination_not>0</destination_not>
+            <destination_port>FirewallAdminPorts</destination_port>
+            <divert-to/>
+            <gateway/>
+            <replyto/>
+            <disablereplyto>0</disablereplyto>
+            <log>0</log>
+            <allowopts>0</allowopts>
+            <nosync>0</nosync>
+            <nopfsync>0</nopfsync>
+            <statetimeout/>
+            <udp-first/>
+            <udp-multiple/>
+            <udp-single/>
+            <max-src-nodes/>
+            <max-src-states/>
+            <max-src-conn/>
+            <max/>
+            <max-src-conn-rate/>
+            <max-src-conn-rates/>
+            <overload/>
+            <adaptivestart/>
+            <adaptiveend/>
+            <prio/>
+            <set-prio/>
+            <set-prio-low/>
+            <tag/>
+            <tagged/>
+            <tcpflags1/>
+            <tcpflags2/>
+            <tcpflags_any>0</tcpflags_any>
+            <categories/>
+            <sched/>
+            <tos/>
+            <shaper1/>
+            <shaper2/>
+            <description>LAN admin desktop to firewall GUI</description>
+          </rule>
+          <rule uuid="0682a699-045d-5bd4-9b65-b4f45d72ae3c">
+            <enabled>1</enabled>
+            <statetype>keep</statetype>
+            <state-policy/>
+            <sequence>301</sequence>
+            <action>pass</action>
+            <quick>1</quick>
+            <interfacenot>0</interfacenot>
+            <interface>lan</interface>
+            <direction>in</direction>
+            <ipprotocol>inet</ipprotocol>
+            <protocol>TCP</protocol>
+            <icmptype/>
+            <icmp6type/>
+            <source_net>@RUNNER_LAN@</source_net>
+            <source_not>0</source_not>
+            <source_port/>
+            <destination_net>@LAN_ADDRESS@</destination_net>
+            <destination_not>0</destination_not>
+            <destination_port>443</destination_port>
+            <divert-to/>
+            <gateway/>
+            <replyto/>
+            <disablereplyto>0</disablereplyto>
+            <log>0</log>
+            <allowopts>0</allowopts>
+            <nosync>0</nosync>
+            <nopfsync>0</nopfsync>
+            <statetimeout/>
+            <udp-first/>
+            <udp-multiple/>
+            <udp-single/>
+            <max-src-nodes/>
+            <max-src-states/>
+            <max-src-conn/>
+            <max/>
+            <max-src-conn-rate/>
+            <max-src-conn-rates/>
+            <overload/>
+            <adaptivestart/>
+            <adaptiveend/>
+            <prio/>
+            <set-prio/>
+            <set-prio-low/>
+            <tag/>
+            <tagged/>
+            <tcpflags1/>
+            <tcpflags2/>
+            <tcpflags_any>0</tcpflags_any>
+            <categories/>
+            <sched/>
+            <tos/>
+            <shaper1/>
+            <shaper2/>
+            <description>LAN runner to firewall API</description>
+          </rule>
+          <rule uuid="6b9a56c8-7314-5c74-a107-6f40e740c444">
+            <enabled>1</enabled>
+            <statetype>keep</statetype>
+            <state-policy/>
+            <sequence>299</sequence>
+            <action>pass</action>
+            <quick>1</quick>
+            <interfacenot>0</interfacenot>
+            <interface>lan</interface>
+            <direction>in</direction>
+            <ipprotocol>inet</ipprotocol>
+            <protocol>TCP</protocol>
+            <icmptype/>
+            <icmp6type/>
+            <source_net>@ALLOY_GATEWAY@</source_net>
+            <source_not>0</source_not>
+            <source_port/>
+            <destination_net>@LAN_ADDRESS@</destination_net>
+            <destination_not>0</destination_not>
+            <destination_port>443</destination_port>
+            <divert-to/>
+            <gateway/>
+            <replyto/>
+            <disablereplyto>0</disablereplyto>
+            <log>0</log>
+            <allowopts>0</allowopts>
+            <nosync>0</nosync>
+            <nopfsync>0</nopfsync>
+            <statetimeout/>
+            <udp-first/>
+            <udp-multiple/>
+            <udp-single/>
+            <max-src-nodes/>
+            <max-src-states/>
+            <max-src-conn/>
+            <max/>
+            <max-src-conn-rate/>
+            <max-src-conn-rates/>
+            <overload/>
+            <adaptivestart/>
+            <adaptiveend/>
+            <prio/>
+            <set-prio/>
+            <set-prio-low/>
+            <tag/>
+            <tagged/>
+            <tcpflags1/>
+            <tcpflags2/>
+            <tcpflags_any>0</tcpflags_any>
+            <categories/>
+            <sched/>
+            <tos/>
+            <shaper1/>
+            <shaper2/>
+            <description>LAN Alloy gateway probe to firewall GUI (certificate expiry)</description>
+          </rule>
+          <rule uuid="e2a24439-1ed5-5e71-b222-f87ee5efe5a9">
+            <enabled>1</enabled>
+            <statetype>keep</statetype>
+            <state-policy/>
+            <sequence>302</sequence>
+            <action>block</action>
+            <quick>1</quick>
+            <interfacenot>0</interfacenot>
+            <interface>lan</interface>
+            <direction>in</direction>
+            <ipprotocol>inet</ipprotocol>
+            <protocol>TCP</protocol>
+            <icmptype/>
+            <icmp6type/>
+            <source_net>any</source_net>
+            <source_not>0</source_not>
+            <source_port/>
+            <destination_net>(self)</destination_net>
+            <destination_not>0</destination_not>
+            <destination_port>FirewallAdminPorts</destination_port>
+            <divert-to/>
+            <gateway/>
+            <replyto/>
+            <disablereplyto>0</disablereplyto>
+            <log>0</log>
+            <allowopts>0</allowopts>
+            <nosync>0</nosync>
+            <nopfsync>0</nopfsync>
+            <statetimeout/>
+            <udp-first/>
+            <udp-multiple/>
+            <udp-single/>
+            <max-src-nodes/>
+            <max-src-states/>
+            <max-src-conn/>
+            <max/>
+            <max-src-conn-rate/>
+            <max-src-conn-rates/>
+            <overload/>
+            <adaptivestart/>
+            <adaptiveend/>
+            <prio/>
+            <set-prio/>
+            <set-prio-low/>
+            <tag/>
+            <tagged/>
+            <tcpflags1/>
+            <tcpflags2/>
+            <tcpflags_any>0</tcpflags_any>
+            <categories/>
+            <sched/>
+            <tos/>
+            <shaper1/>
+            <shaper2/>
+            <description>LAN block firewall GUI (except the rules above)</description>
+          </rule>
+          <rule uuid="e2736297-1fae-5ed6-8776-d2ddae39e5f9">
+            <enabled>1</enabled>
+            <statetype>keep</statetype>
+            <state-policy/>
+            <sequence>303</sequence>
+            <action>block</action>
+            <quick>1</quick>
+            <interfacenot>0</interfacenot>
+            <interface>opt1</interface>
+            <direction>in</direction>
+            <ipprotocol>inet</ipprotocol>
+            <protocol>TCP</protocol>
+            <icmptype/>
+            <icmp6type/>
+            <source_net>any</source_net>
+            <source_not>0</source_not>
+            <source_port/>
+            <destination_net>(self)</destination_net>
+            <destination_not>0</destination_not>
+            <destination_port>FirewallAdminPorts</destination_port>
+            <divert-to/>
+            <gateway/>
+            <replyto/>
+            <disablereplyto>0</disablereplyto>
+            <log>0</log>
+            <allowopts>0</allowopts>
+            <nosync>0</nosync>
+            <nopfsync>0</nopfsync>
+            <statetimeout/>
+            <udp-first/>
+            <udp-multiple/>
+            <udp-single/>
+            <max-src-nodes/>
+            <max-src-states/>
+            <max-src-conn/>
+            <max/>
+            <max-src-conn-rate/>
+            <max-src-conn-rates/>
+            <overload/>
+            <adaptivestart/>
+            <adaptiveend/>
+            <prio/>
+            <set-prio/>
+            <set-prio-low/>
+            <tag/>
+            <tagged/>
+            <tcpflags1/>
+            <tcpflags2/>
+            <tcpflags_any>0</tcpflags_any>
+            <categories/>
+            <sched/>
+            <tos/>
+            <shaper1/>
+            <shaper2/>
+            <description>DMZ block firewall GUI</description>
+          </rule>
+          <rule uuid="1bd68569-ca1b-5382-a7ae-e8c1e122651f">
+            <enabled>1</enabled>
+            <statetype>keep</statetype>
+            <state-policy/>
+            <sequence>304</sequence>
+            <action>block</action>
+            <quick>1</quick>
+            <interfacenot>0</interfacenot>
+            <interface>wireguard</interface>
+            <direction>in</direction>
+            <ipprotocol>inet</ipprotocol>
+            <protocol>TCP</protocol>
+            <icmptype/>
+            <icmp6type/>
+            <source_net>any</source_net>
+            <source_not>0</source_not>
+            <source_port/>
+            <destination_net>(self)</destination_net>
+            <destination_not>0</destination_not>
+            <destination_port>FirewallAdminPorts</destination_port>
+            <divert-to/>
+            <gateway/>
+            <replyto/>
+            <disablereplyto>0</disablereplyto>
+            <log>0</log>
+            <allowopts>0</allowopts>
+            <nosync>0</nosync>
+            <nopfsync>0</nopfsync>
+            <statetimeout/>
+            <udp-first/>
+            <udp-multiple/>
+            <udp-single/>
+            <max-src-nodes/>
+            <max-src-states/>
+            <max-src-conn/>
+            <max/>
+            <max-src-conn-rate/>
+            <max-src-conn-rates/>
+            <overload/>
+            <adaptivestart/>
+            <adaptiveend/>
+            <prio/>
+            <set-prio/>
+            <set-prio-low/>
+            <tag/>
+            <tagged/>
+            <tcpflags1/>
+            <tcpflags2/>
+            <tcpflags_any>0</tcpflags_any>
+            <categories/>
+            <sched/>
+            <tos/>
+            <shaper1/>
+            <shaper2/>
+            <description>VPN block firewall GUI</description>
+          </rule>
+          <rule uuid="69bcfccc-9c40-5781-ad10-878882076f72">
+            <enabled>1</enabled>
+            <statetype>keep</statetype>
+            <state-policy/>
+            <sequence>305</sequence>
+            <action>pass</action>
+            <quick>1</quick>
+            <interfacenot>0</interfacenot>
+            <interface>wireguard</interface>
+            <direction>in</direction>
+            <ipprotocol>inet</ipprotocol>
+            <protocol>any</protocol>
+            <icmptype/>
+            <icmp6type/>
+            <source_net>@WG_NETWORK@</source_net>
+            <source_not>0</source_not>
+            <source_port/>
+            <destination_net>VPNRoutes</destination_net>
+            <destination_not>0</destination_not>
+            <destination_port/>
+            <divert-to/>
+            <gateway/>
+            <replyto/>
+            <disablereplyto>0</disablereplyto>
+            <log>0</log>
+            <allowopts>0</allowopts>
+            <nosync>0</nosync>
+            <nopfsync>0</nopfsync>
+            <statetimeout/>
+            <udp-first/>
+            <udp-multiple/>
+            <udp-single/>
+            <max-src-nodes/>
+            <max-src-states/>
+            <max-src-conn/>
+            <max/>
+            <max-src-conn-rate/>
+            <max-src-conn-rates/>
+            <overload/>
+            <adaptivestart/>
+            <adaptiveend/>
+            <prio/>
+            <set-prio/>
+            <set-prio-low/>
+            <tag/>
+            <tagged/>
+            <tcpflags1/>
+            <tcpflags2/>
+            <tcpflags_any>0</tcpflags_any>
+            <categories/>
+            <sched/>
+            <tos/>
+            <shaper1/>
+            <shaper2/>
+            <description>VPN allow lab networks</description>
+          </rule>
+          <rule uuid="6fd57063-b8a1-51e1-89fa-5ff27cb834b8">
+            <enabled>1</enabled>
+            <statetype>keep</statetype>
+            <state-policy/>
+            <sequence>357</sequence>
+            <action>pass</action>
+            <quick>1</quick>
+            <interfacenot>0</interfacenot>
+            <interface>wan</interface>
+            <direction>in</direction>
+            <ipprotocol>inet</ipprotocol>
+            <protocol>UDP</protocol>
+            <icmptype/>
+            <icmp6type/>
+            <source_net>any</source_net>
+            <source_not>0</source_not>
+            <source_port/>
+            <destination_net>wanip</destination_net>
+            <destination_not>0</destination_not>
+            <destination_port>@WG_PORT@</destination_port>
+            <divert-to/>
+            <gateway/>
+            <replyto/>
+            <disablereplyto>0</disablereplyto>
+            <log>0</log>
+            <allowopts>0</allowopts>
+            <nosync>0</nosync>
+            <nopfsync>0</nopfsync>
+            <statetimeout/>
+            <udp-first/>
+            <udp-multiple/>
+            <udp-single/>
+            <max-src-nodes/>
+            <max-src-states/>
+            <max-src-conn/>
+            <max/>
+            <max-src-conn-rate/>
+            <max-src-conn-rates/>
+            <overload/>
+            <adaptivestart/>
+            <adaptiveend/>
+            <prio/>
+            <set-prio/>
+            <set-prio-low/>
+            <tag/>
+            <tagged/>
+            <tcpflags1/>
+            <tcpflags2/>
+            <tcpflags_any>0</tcpflags_any>
+            <categories/>
+            <sched/>
+            <tos/>
+            <shaper1/>
+            <shaper2/>
+            <description>WAN WireGuard</description>
           </rule>
         </rules>
         <snatrules/>

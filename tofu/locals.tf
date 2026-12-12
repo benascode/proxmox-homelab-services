@@ -16,7 +16,24 @@ locals {
   # Internal DNS domain (network.domain, default home.arpa).
   dns_domain = coalesce(try(local.infra.network.domain, null), "home.arpa")
 
-  containers       = local.infra.containers
+  # Lab networks for Ansible (inventory vars): the LAN is the bridge whose
+  # subnet holds the firewall's LAN address, the DMZ the network of its DMZ
+  # address, the VPN the WireGuard network.
+  opnsense_lan_address = local.infra.opnsense.lan_address
+  lan_network = one([
+    for b in local.infra.network.bridges :
+    "${cidrhost(b.address, 0)}/${split("/", b.address)[1]}"
+    if try(b.address, "") != "" && cidrcontains(try(b.address, "0.0.0.0/32"), local.opnsense_lan_address)
+  ])
+  dmz_network = "${cidrhost(local.infra.opnsense.dmz_address, 0)}/${split("/", local.infra.opnsense.dmz_address)[1]}"
+  vpn_network = try(local.infra.opnsense.wireguard.network, "")
+
+  containers = local.infra.containers
+  static_addresses = concat(
+    [for c in values(local.infra.containers) : try(c.ip_address, "")],
+    [for v in values(local.infra.virtual_machines) : try(v.ip_address, "")],
+    [for n in local.infra.runner.interfaces : try(n.ip_address, "")],
+  )
   virtual_machines = local.infra.virtual_machines
 
   # Cloud-init user of the VMs (Debian cloud image default).

@@ -17,6 +17,9 @@ grafana_alert_email: "{{ mail_user }}@{{ mail_domain }}"
 grafana_smtp_enabled: "{{ groups['mail'] | default([]) | length > 0 }}"
 grafana_smtp_host: "{{ hostvars[groups['mail'][0]]['ansible_host'] ~ ':587' if grafana_smtp_enabled else '' }}"
 grafana_cert_alert_days: 21
+# Certificate actually served by a UI (probes of the Alloy gateway); the
+# renewal runs 30 days before expiry, so 14 days means it was not activated.
+grafana_served_cert_alert_days: 14
 # Guests with lab certificates: each must report its expiry metric
 # (Portainer and Headlamp: first swarm manager and control plane node).
 grafana_cert_hosts: >-

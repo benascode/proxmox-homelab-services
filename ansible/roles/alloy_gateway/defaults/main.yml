@@ -4,9 +4,71 @@ alloy_gateway_version: "1.22.1-1"
 # Receivers
 alloy_gateway_otlp_http_port: 4318   # Proxmox OpenTelemetry metric server
 alloy_gateway_otlp_grpc_port: 4317   # other OTLP senders
+# Server certificate of all receivers (Vault PKI)
+alloy_gateway_cert_dir: /etc/alloy/tls
+# Minimum TLS version; the OpenTelemetry receiver and the Prometheus/Loki
+# receivers spell it differently.
+alloy_gateway_otlp_tls_min: "1.2"
+alloy_gateway_http_tls_min: VersionTLS12
 # Backends (HTTPS; the lab root CA is in the system trust store)
 alloy_gateway_mimir_url: "https://{{ mimir_host }}:{{ mimir_http_port }}"
 alloy_gateway_loki_url: "https://{{ loki_host }}:{{ loki_http_port }}"
 # Node exporter collectors to skip. Containers have no udev and only see
 # the host's block devices, so diskstats is off there.
 alloy_gateway_disabled_collectors: "{{ ['diskstats'] if ansible_facts['virtualization_type'] | default('') == 'lxc' else [] }}"
+# Probes of the web UIs and TLS services (blackbox exporter): reachability
+# and the expiry of the certificate actually served (a service that missed
+# a restart after a renewal still serves the old one). Grafana alerts on
+# both. Names resolve through Unbound; the lab root CA is trusted.
+alloy_gateway_probe_interval: 60s
+# Targets: "{host}" becomes the first DNS name of the group's first guest
+# (its inventory hostname without one) - both are in its certificate;
+# probes of a group without guests are skipped. OPNsense by its LAN address
+# (an IP SAN of the web GUI certificate).
+alloy_gateway_probes:
+  - {name: opnsense, module: https, target: "https://{{ opnsense_lan_address }}/"}
+  - {name: grafana, module: https, group: grafana, target: "https://{host}:3000/api/health"}
+  - {name: vault, module: https, group: vault, target: "https://{host}:8200/v1/sys/health"}
+  - {name: mimir, module: https, group: mimir, target: "https://{host}:{{ mimir_http_port }}/ready"}
+  - {name: loki, module: https, group: loki, target: "https://{host}:{{ loki_http_port }}/ready"}
+  - {name: unifi, module: https, group: unifi, target: "https://{host}:8443/"}
+  - {name: portainer, module: https, group: swarm_manager, target: "https://{host}:9443/"}
+  - {name: headlamp, module: https, group: k8s_control_plane, target: "https://{host}:30080/"}
+  - {name: www, module: https, group: webservers, target: "https://{host}/"}
+  - {name: postfixadmin, module: https, group: mail, target: "https://{host}/"}
+  - {name: imaps, module: tls, group: mail, target: "{host}:993"}
+  - {name: submission, module: starttls_smtp, group: mail, target: "{host}:587"}
+  - {name: alloy-gateway, module: tls, group: alloy_gateway, target: "{host}:{{ alloy_gateway_otlp_http_port }}"}
+# Blackbox modules (YAML of the blackbox exporter, passed as one string).
+alloy_gateway_blackbox_config: |
+  modules:
+    https:
+      prober: http
+      timeout: 10s
+      http:
+        preferred_ip_protocol: ip4
+        fail_if_not_ssl: true
+        valid_status_codes: [200, 301, 302, 303, 307, 308]
+        no_follow_redirects: true
+    tls:
+      prober: tcp
+      timeout: 10s
+      tcp:
+        preferred_ip_protocol: ip4
+        tls: true
+    starttls_smtp:
+      prober: tcp
+      timeout: 10s
+      tcp:
+        preferred_ip_protocol: ip4
+        query_response:
+          - expect: "^220 "
+          - send: "EHLO probe.{{ pki_domain }}"
+          - expect: "^250-STARTTLS"
+          - expect: "^250 "
+          - send: "STARTTLS"
+          - expect: "^220"
+          - starttls: true
+          - send: "EHLO probe.{{ pki_domain }}"
+          - expect: "^250 "
+          - send: "QUIT"

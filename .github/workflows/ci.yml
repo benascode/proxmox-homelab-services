@@ -66,15 +66,15 @@ jobs:
       - name: yamllint
         run: yamllint -s -f github .
       - name: tofu fmt
-        run: tofu fmt -check -recursive terraform
+        run: tofu fmt -check -recursive tofu
       - name: tofu validate
         env:
           TF_VAR_state_passphrase: not-a-secret-passphrase
         run: |
-          tofu -chdir=terraform init -backend=false -input=false -lockfile=readonly
-          tofu -chdir=terraform validate
+          tofu -chdir=tofu init -backend=false -input=false -lockfile=readonly
+          tofu -chdir=tofu validate
       - name: tflint
-        working-directory: terraform
+        working-directory: tofu
         run: |
           tflint --init
           tflint -f compact
@@ -108,5 +108,5 @@ jobs:
         env:
           TF_VAR_state_passphrase: not-a-secret-passphrase
         run: |
-          tofu -chdir=terraform init -backend=false -input=false -lockfile=readonly
-          tofu -chdir=terraform test
+          tofu -chdir=tofu init -backend=false -input=false -lockfile=readonly
+          tofu -chdir=tofu test

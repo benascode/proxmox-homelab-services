@@ -29,7 +29,7 @@ func (a *app) opnsenseAPICommand() *cobra.Command {
 	var names []string
 	home, _ := os.UserHomeDir()
 	pf := cmd.PersistentFlags()
-	pf.StringVar(&baseURL, "url", "https://10.10.10.1", "web GUI / API base URL (LAN)")
+	pf.StringVar(&baseURL, "url", "", "web GUI / API base URL (default: https://<opnsense.lan_address> of the declaration)")
 	pf.StringVar(&caFile, "ca", "", "lab root CA (PEM)")
 	pf.IPSliceVar(&ips, "ip", nil, "address the web GUI certificate must be valid for (repeatable; default: the URL host)")
 	pf.StringSliceVar(&names, "name", nil, "DNS name the web GUI certificate must contain (repeatable; checked, not used to authenticate the connection)")
@@ -51,6 +51,16 @@ func (a *app) opnsenseAPICommand() *cobra.Command {
 	}
 
 	client := func() (*opnsense.Client, *x509.Certificate, error) {
+		if baseURL == "" {
+			infra, err := a.loadInfra()
+			if err != nil {
+				return nil, nil, err
+			}
+			if infra.OPNsense.LANAddress == "" {
+				return nil, nil, errors.New("opnsense.lan_address is not declared: use --url")
+			}
+			baseURL = "https://" + infra.OPNsense.LANAddress
+		}
 		roots, err := guest.ReadChain(caFile)
 		if err != nil {
 			return nil, nil, err
@@ -82,14 +92,19 @@ func (a *app) opnsenseAPICommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			// The connection only succeeds for a lab chain or the initial
-			// certificate (see opnsense.Client).
+			c.AllowExpired = true
+			// The connection only succeeds for a lab chain (expired is
+			// accepted here, to renew it) or the initial certificate (see
+			// opnsense.Client).
 			leaf, _, err := c.ServedLeaf(cmd.Context())
 			if err != nil {
 				if enrolled() {
 					return fmt.Errorf("%w (a re-created firewall serves its initial certificate again: delete %s once)", err, enrolledFile)
 				}
 				return err
+			}
+			if c.ServedExpired() {
+				a.warn("the web GUI certificate EXPIRED on %s - accepted only to renew it", leaf.NotAfter.Format(time.RFC3339))
 			}
 			if err := webGUICertCurrent(c.IsInitial(leaf), leaf, names, renew, time.Now()); err != nil {
 				return fmt.Errorf("reissue: %w", err)
@@ -117,6 +132,8 @@ func (a *app) opnsenseAPICommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// Renewal of an expired certificate (see webgui-cert-check).
+			c.AllowExpired = true
 			b, err := opnsense.ParseBundle(cmd.InOrStdin())
 			if err != nil {
 				return err

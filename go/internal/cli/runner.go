@@ -1,14 +1,18 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"fmt"
 	"net/url"
+	"os"
 	"path"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/crypto/ssh"
 )
 
 // Pinned runner and toolchain releases (checksums from the release pages).
@@ -38,10 +42,20 @@ func (a *app) runnerCommand() *cobra.Command {
 		},
 	}
 	addRunnerFlags(cmd, &ciSystem, &ciURL)
+	cmd.Flags().StringVar(&a.ansibleKeyFile, "ansible-key-file", "",
+		"reuse this Ansible SSH key (OpenSSH ed25519, no passphrase) instead of generating one - e.g. after recreating the runner, so the guests keep accepting it")
 	return cmd
 }
 
 func (a *app) runRunner(ctx context.Context, ciSystem, ciURL string) error {
+	// Check a given key before anything is created.
+	var keyPriv, keyPub []byte
+	if a.ansibleKeyFile != "" {
+		var err error
+		if keyPriv, keyPub, err = readAnsibleKey(a.ansibleKeyFile); err != nil {
+			return err
+		}
+	}
 	if ciSystem == "" {
 		ciSystem = a.prompt("CI system (github/gitlab)", "github")
 	}
@@ -100,6 +114,9 @@ func (a *app) runRunner(ctx context.Context, ciSystem, ciURL string) error {
 		"start":        {"1"},
 		"onboot":       {"1"},
 		"startup":      {"order=2"}, // after OPNsense (its gateway)
+		// State database and its dumps: Proxmox refuses to delete it
+		// ("pvelabctl pve teardown" removes the flag first).
+		"protection": {"1"},
 	}
 	for i, nic := range r.Interfaces {
 		v := fmt.Sprintf("name=eth%d,bridge=%s,ip=%s", i, nic.Bridge, nic.IPAddress)
@@ -230,7 +247,23 @@ func (a *app) runRunner(ctx context.Context, ciSystem, ciURL string) error {
 	if err := ct.quiet(ctx, "runuser", "-u", user, "--", "install", "-d", "-m", "0700", sshDir); err != nil {
 		return err
 	}
-	if ok, err := ct.test(ctx, "test", "-f", key); err != nil {
+	if a.ansibleKeyFile != "" {
+		// Through stdin straight into the container (never an argument
+		// or log line), written as the runner user: root never writes
+		// into a directory that user controls.
+		for _, f := range []struct {
+			path, mode string
+			data       []byte
+		}{{key, "0600", keyPriv}, {key + ".pub", "0644", keyPub}} {
+			// cat reads the inherited descriptor: reopening /dev/stdin as
+			// the runner user can be denied (pipe owned by root).
+			if err := ct.input(ctx, bytes.NewReader(f.data), "runuser", "-u", user, "--", "sh", "-c",
+				`umask 077 && cat > "$1.tmp" && chmod "$2" "$1.tmp" && mv -f "$1.tmp" "$1"`, "sh", f.path, f.mode); err != nil {
+				return err
+			}
+		}
+		a.ok("Ansible SSH key taken from %s", a.ansibleKeyFile)
+	} else if ok, err := ct.test(ctx, "test", "-f", key); err != nil {
 		return err
 	} else if !ok {
 		if err := ct.quiet(ctx, "runuser", "-u", user, "--", "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "ansible", "-f", key); err != nil {
@@ -246,6 +279,34 @@ func (a *app) runRunner(ctx context.Context, ciSystem, ciURL string) error {
 	a.ok("%s runner deployed in container %d (%s)", ciSystem, r.VMID, r.Hostname)
 	a.ok("SSH key: /home/%s/.ssh/ansible_id_ed25519", user)
 	return nil
+}
+
+// readAnsibleKey reads an unencrypted OpenSSH ed25519 private key and
+// returns it with its public key line (comment "ansible").
+func readAnsibleKey(path string) (priv, pub []byte, err error) {
+	priv, err = os.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	k, err := ssh.ParseRawPrivateKey(priv)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: not an unencrypted OpenSSH private key: %w", path, err)
+	}
+	var edk ed25519.PrivateKey
+	switch v := k.(type) {
+	case *ed25519.PrivateKey:
+		edk = *v
+	case ed25519.PrivateKey:
+		edk = v
+	default:
+		return nil, nil, fmt.Errorf("%s: an ed25519 key is required", path)
+	}
+	sp, err := ssh.NewPublicKey(edk.Public())
+	if err != nil {
+		return nil, nil, err
+	}
+	line := bytes.TrimSpace(ssh.MarshalAuthorizedKey(sp))
+	return priv, append(line, []byte(" ansible\n")...), nil
 }
 
 // latestLocalTemplate returns the newest downloaded LXC template with the

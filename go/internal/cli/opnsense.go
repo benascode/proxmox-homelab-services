@@ -89,6 +89,10 @@ func (a *app) runOPNsense(ctx context.Context) error {
 	}
 	infra := a.infra
 	opn := infra.OPNsense
+	topo, err := infra.Topology()
+	if err != nil {
+		return err
+	}
 	a.step("Deploying OPNsense as VM %d", opn.VMID)
 
 	if g, err := s.api.FindGuest(ctx, opn.VMID); err != nil {
@@ -100,7 +104,7 @@ func (a *app) runOPNsense(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("OPNsense config: %w", err)
 	}
-	if cfgXML, err = config.RenderOPNsense(cfgXML, values, "opnsense.home.arpa"); err != nil {
+	if cfgXML, err = config.RenderOPNsense(cfgXML, values, infra); err != nil {
 		return fmt.Errorf("OPNsense config %s: %w", cfgSrc, err)
 	}
 	a.info("OPNsense config: %s (WAN values and root password filled in)", cfgSrc)
@@ -163,10 +167,15 @@ func (a *app) runOPNsense(ctx context.Context) error {
 		"name":   {opn.Name},
 		"memory": {itoa(opn.Memory)},
 		"cores":  {itoa(opn.Cores)},
-		"net0":   {"virtio,bridge=vmbr0"},
-		"net1":   {"virtio,bridge=vmbr1"},
-		"net2":   {"virtio,bridge=vmbr2"},
+		// WAN, LAN, DMZ: vtnet0-2 in the OPNsense config.
+		"net0":   {"virtio,bridge=" + topo.WANBridge},
+		"net1":   {"virtio,bridge=" + topo.LANBridge},
+		"net2":   {"virtio,bridge=" + topo.DMZBridge},
 		"ostype": {"other"},
+		// Console of the Nano image (config importer) and second console
+		// of the imported config: pvelabctl answers the importer there;
+		// "qm terminal" opens it.
+		"serial0": {"socket"},
 		// Gateway of LAN/DMZ: starts first after a host reboot.
 		"onboot":  {"1"},
 		"startup": {"order=1,up=30"},
@@ -185,14 +194,58 @@ func (a *app) runOPNsense(ctx context.Context) error {
 		return err
 	}
 	a.ok("OPNsense VM %d deployed, disk %d GB, config ISO attached", opn.VMID, opn.DiskSize)
-	fmt.Fprintln(a.out, "    Start the VM, press a key at the importer prompt and choose cd0.")
-	fmt.Fprintln(a.out, "    Afterwards remove the ISO (it holds secrets): pvelabctl pve opnsense-eject")
+	manual := fmt.Sprintf("    Import by hand: qm terminal %d (on the host), start the VM, press a key at the importer\n"+
+		"    prompt and enter cd0; afterwards remove the ISO (it holds secrets): pvelabctl pve opnsense-eject", opn.VMID)
+	if a.opnsenseManualImport {
+		fmt.Fprintln(a.out, manual)
+		return nil
+	}
+
+	a.step("Starting VM %d and importing the config (serial console)", opn.VMID)
+	cl, err := s.SSH(ctx)
+	if err != nil {
+		return err
+	}
+	sock := fmt.Sprintf("/var/run/qemu-server/%d.serial0", opn.VMID)
+	connect := func(ctx context.Context, in io.Reader, out io.Writer) error {
+		// The socket appears when QEMU starts.
+		_, err := cl.Run(ctx, "for i in $(seq 30); do [ -S "+sock+" ] && break; sleep 1; done; exec socat - UNIX-CONNECT:"+sock, in, out)
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
+	}
+	start := func(ctx context.Context) error {
+		return s.api.Task(ctx, "POST", s.node, fmt.Sprintf("/nodes/%s/qemu/%d/status/start", s.node, opn.VMID), nil)
+	}
+	if err := importOPNsenseConfig(ctx, connect, start, opn.LANAddress); err != nil {
+		fmt.Fprintln(a.out, manual)
+		return fmt.Errorf("config import: %w", err)
+	}
+	a.ok("configuration imported: LAN %s is up", opn.LANAddress)
+
+	// A clean shutdown writes the imported config to the disk (a hard
+	// reset right after the import loses it); the second boot proves it.
+	a.step("Restarting VM %d cleanly to keep the configuration", opn.VMID)
+	base := fmt.Sprintf("/nodes/%s/qemu/%d/status", s.node, opn.VMID)
+	if err := s.api.Task(ctx, "POST", s.node, base+"/shutdown", map[string][]string{"timeout": {"300"}}); err != nil {
+		return fmt.Errorf("shut down VM %d: %w", opn.VMID, err)
+	}
+	// The ISO holds the root password hash and the GUI key.
+	if err := a.runOPNsenseEject(ctx); err != nil {
+		return err
+	}
+	if err := waitOPNsenseBanner(ctx, connect, start, opn.LANAddress); err != nil {
+		return fmt.Errorf("VM %d did not come back with the imported configuration: %w", opn.VMID, err)
+	}
+	a.ok("OPNsense %d runs with the imported configuration", opn.VMID)
 	return nil
 }
 
 func (a *app) opnsenseCommand() *cobra.Command {
 	cmd := a.simple("opnsense", "Deploy the OPNsense firewall VM with config/opnsense-config.xml", a.runOPNsense)
 	cmd.Flags().StringVar(&a.opnsenseImage, "image-url", "", "Nano image (.img.bz2) instead of the latest release")
+	cmd.Flags().BoolVar(&a.opnsenseManualImport, "manual-import", false, "only create the VM; start it and import the config by hand")
 	return cmd
 }
 

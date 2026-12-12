@@ -6,7 +6,7 @@ extends: default
 ignore: |
   .tools/
   .ansible/
-  terraform/.terraform/
+  tofu/.terraform/
 
 rules:
   # Settings ansible-lint expects (otherwise its fix mode is disabled).

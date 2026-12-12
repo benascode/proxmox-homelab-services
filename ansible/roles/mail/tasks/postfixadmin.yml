@@ -46,6 +46,24 @@
     group: www-data
     mode: "0640"
 
+- name: Read the active PostfixAdmin release
+  ansible.builtin.stat:
+    path: "{{ mail_postfixadmin_root }}/current"
+  register: mail_postfixadmin_current
+
+# Rollback target: the release that was active before an upgrade
+# (point "current" back to it).
+- name: Remember the previous PostfixAdmin release
+  ansible.builtin.file:
+    src: "{{ mail_postfixadmin_current.stat.lnk_source }}"
+    dest: "{{ mail_postfixadmin_root }}/previous"
+    state: link
+    owner: root
+    group: root
+  when:
+    - mail_postfixadmin_current.stat.islnk | default(false)
+    - mail_postfixadmin_current.stat.lnk_source != mail_postfixadmin_dir
+
 - name: Switch to PostfixAdmin {{ mail_postfixadmin_version }}
   ansible.builtin.file:
     src: "{{ mail_postfixadmin_dir }}"
@@ -54,6 +72,41 @@
     owner: root
     group: root
   notify: Reload PHP-FPM
+
+# Each release has its own directory, including the Smarty cache
+# templates_c, so an upgrade starts with an empty cache. Kept: the current
+# and the previous release; older ones and their downloads are removed.
+- name: Read the rollback release
+  ansible.builtin.stat:
+    path: "{{ mail_postfixadmin_root }}/previous"
+  register: mail_postfixadmin_previous
+
+- name: Find the PostfixAdmin releases
+  ansible.builtin.find:
+    paths: "{{ mail_postfixadmin_root }}"
+    file_type: directory
+    patterns: ['^[0-9]+\.[0-9]+\.[0-9]+$']
+    use_regex: true
+  register: mail_postfixadmin_releases
+
+- name: Select the PostfixAdmin releases to remove
+  ansible.builtin.set_fact:
+    mail_postfixadmin_old: >-
+      {{ mail_postfixadmin_releases.files | map(attribute='path')
+         | reject('in', [mail_postfixadmin_dir, mail_postfixadmin_previous.stat.lnk_source | default('')])
+         | list }}
+
+- name: Remove older PostfixAdmin releases
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ mail_postfixadmin_old }}"
+
+- name: Remove the downloads of removed releases
+  ansible.builtin.file:
+    path: "{{ mail_postfixadmin_root }}/postfixadmin-{{ item | basename }}.tar.gz"
+    state: absent
+  loop: "{{ mail_postfixadmin_old }}"
 
 - name: Deploy the PHP-FPM pool of PostfixAdmin
   ansible.builtin.template:
