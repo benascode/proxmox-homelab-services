@@ -38,8 +38,8 @@
   changed_when: false
   when: headlamp_release.stdout | from_json | length > 0
 
-# The chart creates the service account "headlamp" bound to cluster-admin;
-# log in with a token: kubectl -n headlamp create token headlamp
+# Log in with a short-lived token of headlamp-viewer or headlamp-admin
+# (accounts below).
 - name: Install Headlamp {{ headlamp_version }}
   ansible.builtin.command: >-
     helm upgrade --install headlamp headlamp
@@ -56,6 +56,37 @@
     | selectattr('chart', 'equalto', 'headlamp-' ~ headlamp_version)
     | selectattr('status', 'equalto', 'deployed') | list | length == 0
   changed_when: true
+
+- name: Deploy the log-in accounts
+  ansible.builtin.template:
+    src: accounts.yaml.j2
+    dest: "{{ headlamp_accounts_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+# kubectl apply does not prune without any object: remove them directly.
+- name: Remove all log-in accounts (empty list)
+  ansible.builtin.command: >-
+    kubectl delete serviceaccount,clusterrolebinding --all-namespaces
+    --selector {{ headlamp_accounts_label }}=true --ignore-not-found
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: headlamp_accounts_delete
+  changed_when: headlamp_accounts_delete.stdout | length > 0
+  when: headlamp_accounts | length == 0
+
+- name: Apply the log-in accounts
+  when: headlamp_accounts | length > 0
+  ansible.builtin.command: >-
+    kubectl apply --filename {{ headlamp_accounts_file }}
+    --prune --selector {{ headlamp_accounts_label }}=true
+    --prune-allowlist core/v1/ServiceAccount
+    --prune-allowlist rbac.authorization.k8s.io/v1/ClusterRoleBinding
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+  register: headlamp_accounts_apply
+  changed_when: headlamp_accounts_apply.stdout_lines | reject('search', ' unchanged$') | list | length > 0
 
 # Checked from the runner against the lab root CA: proves that LAN
 # clients reach the UI and that it serves the lab certificate.

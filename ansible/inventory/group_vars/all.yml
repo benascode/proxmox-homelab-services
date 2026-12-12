@@ -24,7 +24,7 @@ unifi_mongo_root_password: "{{ lookup('env', 'UNIFI_MONGO_ROOT_PASSWORD') }}"
 
 # Mailbox <mail_user>@<mail_domain> on the mail server; Grafana sends its
 # alerts there. Password: CI secret MAIL_PASSWORD.
-mail_domain: home.arpa
+mail_domain: "{{ pki_domain }}"
 mail_user: homelab
 mail_password: "{{ lookup('env', 'MAIL_PASSWORD') }}"
 # Superadmin admin@<mail_domain> of PostfixAdmin (CI secret
@@ -48,18 +48,29 @@ loki_host: "{{ hostvars[groups['loki'][0]]['ansible_host'] }}"
 
 # Kubernetes, shared by the kubernetes_* and headlamp roles
 kubernetes_version: "1.37.4"       # pins kubeadm/kubelet/kubectl and kubeadm init
-kubernetes_domain: home.arpa       # node names resolve as <host>.<domain>
-# Must not overlap the lab networks (10.10.10.0/24, 10.10.20.0/24).
+kubernetes_domain: "{{ pki_domain }}"   # node names resolve as <host>.<domain>
+# Must not overlap the lab networks (lan_network, dmz_network,
+# vpn_network below).
 kubernetes_pod_cidr: 10.244.0.0/16
 kubernetes_service_cidr: 10.96.0.0/12
 
-# OPNsense LAN address: web GUI and API (role opnsense_cert).
-opnsense_lan_address: 10.10.10.1
+# Lab networks from config/infrastructure.yml (inventory vars written by
+# OpenTofu): the firewall's LAN address (web GUI and API), LAN, DMZ, VPN.
+# Fallback to the declaration: the scheduled certificate renewal uses the
+# inventory of the last apply, which may predate these variables.
+# (Lazy: the lookup only runs without the inventory variable; playbook_dir
+# also exists for the implicit localhost.)
+opnsense_lan_address: >-
+  {{ lab_opnsense_lan_address if lab_opnsense_lan_address is defined else
+  (lookup('ansible.builtin.file', playbook_dir ~ '/../../config/infrastructure.yml') | from_yaml).opnsense.lan_address }}
+lan_network: "{{ lab_lan_network }}"
+dmz_network: "{{ lab_dmz_network }}"
+vpn_network: "{{ lab_vpn_network }}"
 
 # PKI (Vault): server certificates are issued for <host>.<pki_domain>
 # plus <name>.<pki_domain> for every name in dns_names (inventory). The
 # domain is network.domain of the declaration (inventory var dns_domain).
-pki_domain: "{{ dns_domain | default('home.arpa') }}"
+pki_domain: "{{ dns_domain }}"
 vault_host: "{{ groups['vault'][0] }}"
 vault_local_port: 8210
 vault_local_url: "http://127.0.0.1:{{ vault_local_port }}"

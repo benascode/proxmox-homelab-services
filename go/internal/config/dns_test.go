@@ -22,7 +22,7 @@ func TestHostRecordsOfTheDeclaration(t *testing.T) {
 		got[r.Hostname] = r
 	}
 	for name, addr := range map[string]string{
-		"grafana": "10.10.20.150", "grafana-lxc": "10.10.20.150", "vault": "10.10.10.160",
+		"grafana": "10.10.10.150", "grafana-lxc": "10.10.10.150", "vault": "10.10.10.160",
 		"mail": "10.10.20.160", "opnsense": "10.10.10.1", "runner": "10.10.10.11",
 	} {
 		if got[name].Address != addr {

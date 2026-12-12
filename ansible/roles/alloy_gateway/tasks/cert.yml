@@ -1,0 +1,17 @@
+---
+# Server certificate of the receivers (OTLP from Proxmox, metrics and logs
+# from the agents: all TLS); Alloy restarts (handler) on renewal. Also run
+# on its own by playbooks/renew-certs.yml.
+- name: Issue the server certificate
+  ansible.builtin.include_role:
+    name: pki_cert
+  vars:
+    pki_cert_dir: "{{ alloy_gateway_cert_dir }}"
+    pki_cert_group: alloy
+
+- name: Queue a restart for a new certificate
+  ansible.builtin.debug:
+    msg: new server certificate
+  changed_when: true
+  when: pki_cert_issued is defined and pki_cert_issued is changed
+  notify: Restart Alloy

@@ -11,7 +11,7 @@ freeradius_dir: /etc/freeradius
 # secret (CI secret RADIUS_SECRET).
 freeradius_clients:
   - name: lan
-    network: 10.10.10.0/24
+    network: "{{ lan_network }}"
 # One user for the lab (password: CI secret RADIUS_USER_PASSWORD).
 freeradius_user: homelab
 # Characters the users file cannot take in the password (single quotes:

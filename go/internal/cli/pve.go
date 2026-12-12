@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -40,6 +43,7 @@ func (a *app) pveCommand() *cobra.Command {
 		a.runnerRegisterCommand(),
 		a.simple("runner-ca", "Trust the Proxmox root CA in the runner container (TLS check of the API)", a.runRunnerCA),
 		a.simple("state-db", "Install PostgreSQL for the OpenTofu state in the runner container (idempotent)", a.runStateDB),
+		a.hardenCommand(),
 		a.simple("backup-job", "Create or update the vzdump job for the runner and Vault (declaration: backup)", a.runBackupJob),
 		a.simple("teardown", "Destroy everything the lab created on the host", a.runTeardown),
 		a.setupCommand(),
@@ -70,9 +74,8 @@ func (a *app) setupCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "setup",
 		Short: "Run user, bridges, lxc-template, vm-template and opnsense in order",
-		Long: `Runs the host preparation up to the firewall. The runner needs the
-firewall for DNS and package downloads, so it is a separate step after the
-OPNsense config import: "pvelabctl pve runner".`,
+		Long: `Runs the host preparation up to the firewall (its config is imported
+automatically). The runner is the next step: "pvelabctl pve runner".`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			defer a.closeSession()
@@ -98,7 +101,7 @@ OPNsense config import: "pvelabctl pve runner".`,
 					return err
 				}
 			}
-			fmt.Fprintln(a.out, "\nNext: start OPNsense, import the config (cd0), then run \"pvelabctl pve runner\".")
+			fmt.Fprintln(a.out, "\nNext: \"pvelabctl pve runner\", the first deploy, then \"pvelabctl pve harden\".")
 			return nil
 		},
 	}
@@ -163,6 +166,20 @@ func (a *app) runUser(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The runner reaches the API on the host's LAN address (host
+	// firewall): the certificate must contain it. Done before the token,
+	// so a failure here cannot lose a new one-time secret.
+	apiHost := s.host
+	if lan, err := hostLANAddress(a.infra); err != nil {
+		a.warn("%v - PM_API_URL uses the public address", err)
+	} else if _, err := s.SSH(ctx); err != nil {
+		a.warn("no SSH (%v): run \"pvelabctl pve harden\" before the first deploy (API certificate for %s)", err, lan)
+		apiHost = lan.String()
+	} else if err := a.ensureAPICert(ctx, s, lan); err != nil {
+		return err
+	} else {
+		apiHost = lan.String()
+	}
 	a.step("Configuring role %s, user %s and token %s", iacRole, iacUser, iacToken)
 	if err := s.api.EnsureRole(ctx, iacRole, pve.IaCPrivileges); err != nil {
 		return err
@@ -172,7 +189,7 @@ func (a *app) runUser(ctx context.Context) error {
 		return err
 	}
 	if tok == (pve.Token{}) {
-		a.ok("token %s!%s exists - the PM_API_* values in CI stay valid (\"pve user --rotate\" replaces it)", iacUser, iacToken)
+		a.ok("token %s!%s exists - the PM_API_* values in CI stay valid (\"pve user --rotate\" replaces it); PM_API_URL: https://%s:8006/api2/json", iacUser, iacToken, apiHost)
 		return nil
 	}
 	if tok.ID == "" || tok.Secret == "" {
@@ -180,7 +197,7 @@ func (a *app) runUser(ctx context.Context) error {
 	}
 	a.ok("API token created - store these values as CI secrets (shown once):")
 	fmt.Fprintln(a.out, strings.Repeat("-", 80))
-	fmt.Fprintf(a.out, "PM_API_URL:          https://%s:8006/api2/json\n", s.host)
+	fmt.Fprintf(a.out, "PM_API_URL:          https://%s:8006/api2/json\n", apiHost)
 	fmt.Fprintf(a.out, "PM_API_TOKEN_ID:     %s\n", tok.ID)
 	fmt.Fprintf(a.out, "PM_API_TOKEN_SECRET: %s\n", tok.Secret)
 	fmt.Fprintln(a.out, strings.Repeat("-", 80))
@@ -363,13 +380,19 @@ func (a *app) runVMTemplate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	topo, err := infra.Topology()
+	if err != nil {
+		return err
+	}
 	storage := infra.Proxmox.VMStorage
+	// The static address of every clone comes from OpenTofu (declaration;
+	// no DHCP in the lab): the template has no ipconfig.
 	params := url.Values{
 		"vmid":         {itoa(vmid)},
 		"name":         {name},
 		"memory":       {"2048"},
 		"cores":        {"2"},
-		"net0":         {"virtio,bridge=vmbr1"},
+		"net0":         {"virtio,bridge=" + topo.LANBridge},
 		"scsihw":       {"virtio-scsi-pci"},
 		"scsi0":        {storage + ":0,import-from=" + imageSource},
 		"ide2":         {storage + ":cloudinit"},
@@ -378,9 +401,8 @@ func (a *app) runVMTemplate(ctx context.Context) error {
 		"vga":          {"serial0"},
 		"agent":        {"enabled=1"},
 		"ciuser":       {"debian"},
-		"searchdomain": {"home.arpa"},
+		"searchdomain": {topo.Domain},
 		"nameserver":   {"1.1.1.1 8.8.8.8"},
-		"ipconfig0":    {"ip=10.10.10.100/24,gw=10.10.10.1"},
 		"ostype":       {"l26"},
 	}
 	if keys != "" {
@@ -466,6 +488,66 @@ func (s *session) templateID(ctx context.Context, name string) (int, error) {
 
 // --- teardown ----------------------------------------------------------------
 
+// teardownPreflight refuses a teardown that would cut its own connection:
+// it removes OPNsense (the VPN) and the LAN bridge.
+func teardownPreflight(ctx context.Context, api *pve.Client, infra *config.Infrastructure, host, node string) error {
+	// A host name counts with every address it resolves to.
+	var addrs []netip.Addr
+	if ip, err := netip.ParseAddr(host); err == nil {
+		addrs = []netip.Addr{ip}
+	} else {
+		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		if err != nil {
+			return fmt.Errorf("resolve %s: %w", host, err)
+		}
+		addrs = ips
+	}
+	for _, ip := range addrs {
+		ip = ip.Unmap()
+		for _, b := range infra.Network.Bridges {
+			if pr, err := netip.ParsePrefix(b.Address); err == nil && pr.Masked().Contains(ip) {
+				return fmt.Errorf("this connection uses %s (%s) on bridge %s, which the teardown removes (with OPNsense and the VPN): connect to the public address of the host (from %s) instead", host, ip, b.Name, EnvAdminAllowedSources)
+			}
+		}
+	}
+	var opts map[string]any
+	if err := api.Get(ctx, "/cluster/firewall/options", nil, &opts); err != nil {
+		return err
+	}
+	if fmt.Sprint(opts["enable"]) != "1" {
+		return nil
+	}
+	// The node firewall off: the cluster rules do not apply to the host.
+	var nodeOpts map[string]any
+	if err := api.Get(ctx, "/nodes/"+node+"/firewall/options", nil, &nodeOpts); err != nil {
+		return err
+	}
+	if fmt.Sprint(nodeOpts["enable"]) == "0" {
+		return nil
+	}
+	// Only the managed DROP of harden closes the public management path;
+	// without it the host has its own rules.
+	var rules []fwRuleState
+	if err := api.Get(ctx, "/nodes/"+node+"/firewall/rules", nil, &rules); err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(rules, func(r fwRuleState) bool {
+		return strings.HasPrefix(r.Comment, ruleMarker) && r.Action == "DROP" && r.Enable == 1
+	}) {
+		return nil
+	}
+	var admin []struct {
+		CIDR string `json:"cidr"`
+	}
+	if err := api.Get(ctx, "/cluster/firewall/ipset/"+ipsetAdmin, nil, &admin); err != nil && !pve.NotFound(err) {
+		return err
+	}
+	if len(admin) == 0 {
+		return fmt.Errorf("the host firewall only allows the VPN, which the teardown removes: set %s and run \"pvelabctl pve harden\" first, or switch the firewall off (pvesh set /cluster/firewall/options --enable 0)", EnvAdminAllowedSources)
+	}
+	return nil
+}
+
 func (a *app) runTeardown(ctx context.Context) error {
 	s, err := a.session(ctx)
 	if err != nil {
@@ -473,6 +555,9 @@ func (a *app) runTeardown(ctx context.Context) error {
 	}
 	infra := a.infra
 	fmt.Fprintln(a.errOut, "=== TEARDOWN: destroys all lab resources on", s.host, "===")
+	if err := teardownPreflight(ctx, s.api, infra, s.host, s.node); err != nil {
+		return err
+	}
 	if !a.confirm("Are you sure you want to continue?") {
 		return errAborted
 	}

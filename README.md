@@ -1,5 +1,5 @@
 <p align="center">
-  <img src=".github/assets/banner.svg" alt="proxmox-homelab-services - a Proxmox VE homelab as code: OPNsense with LAN and DMZ, Vault PKI, RADIUS, UniFi, mail and observability" width="100%">
+  <img src=".github/assets/banner.svg" alt="proxmox-homelab-services - a Proxmox VE homelab as code: OPNsense with WireGuard VPN, LAN and DMZ, Vault PKI, RADIUS, UniFi, mail and observability" width="100%">
 </p>
 
 <p align="center">
@@ -58,11 +58,21 @@ from environment secrets; the repository only holds examples (see
 
 - **Host preparation with `pvelabctl`** (Go): IaC user + API token, LAN/DMZ
   bridges, Debian 13 cloud-init VM template, Debian 13 LXC template,
-  OPNsense with imported config, self-hosted CI runner, full teardown.
-  Uses the Proxmox API, falls back to `pvesh` over SSH.
+  OPNsense with its config imported automatically (serial console),
+  self-hosted CI runner, host hardening, full teardown. Uses the Proxmox
+  API, falls back to `pvesh` over SSH.
+- **Closed by default**: from the internet only WireGuard (UDP 51820) and
+  the nginx demo site (8443) are open. The Proxmox UI/SSH, the OPNsense
+  GUI, RDP and every web interface are reached through the WireGuard VPN;
+  an optional break-glass list (`ADMIN_ALLOWED_SOURCES`) opens Proxmox
+  22/8006 for given networks. `pvelabctl pve harden` sets the Proxmox
+  firewall (policy DROP), sshd, fail2ban, security updates and sysctl.
 - **Single source of truth**: `config/infrastructure.yml` declares host,
-  bridges, templates, runner and every VM/LXC; `pvelabctl` and OpenTofu
-  both read it.
+  bridges, networks, domain, templates, runner and every VM/LXC;
+  `pvelabctl` and OpenTofu read it, the OpenTofu inventory hands the
+  networks to Ansible (`lan_network`, `dmz_network`, `vpn_network`,
+  `opnsense_lan_address`, `dns_domain`), and the OPNsense config is
+  rendered from it - no lab address is hard-coded elsewhere.
 - **Infrastructure as code**: OpenTofu (bpg/proxmox) creates the guests
   and writes a YAML Ansible inventory with the groups from the declaration.
 - **Configuration management**: Ansible roles for Mimir, Loki, the Alloy
@@ -81,22 +91,27 @@ from environment secrets; the repository only holds examples (see
   browser, with `http://` or `https://`, redirects to the HTTPS port of
   the UI (the short name `grafana` works with `http://` only: it is not
   in the certificate).
-- **Desktop client**: debian-vm gets XFCE, Firefox ESR and xrdp; RDP via
-  the WAN port forward 3389 gives a browser inside the LAN.
+- **Desktop client**: debian-vm gets XFCE, Firefox ESR and xrdp; RDP
+  through the VPN gives a browser inside the LAN (the only client that may
+  open the OPNsense GUI).
 - **Docker Swarm with Portainer CE**: a manager and a worker LXC get Docker
   CE (official apt repository, pinned and held), form a swarm (incl. the
   LXC ingress IP forwarding fix) and run Portainer CE with an agent on
   every node (`config/portainer-agent-stack.yml`, images pinned by digest).
 - **Kubernetes with kubeadm**: a control plane and a worker VM with
   containerd, Cilium as CNI and Headlamp as web UI (NodePort); Kubernetes
-  packages, containerd, Helm and both charts pinned.
+  packages, containerd, Helm and both charts pinned; log-in accounts
+  `headlamp-viewer` (read-only) and `headlamp-admin`; the deploy option
+  `rebuild_kubernetes` replaces the cluster with a fresh one.
 - **Lab PKI with Vault**: a root and an intermediate CA in Vault (raft,
   single node, unseals itself); every guest trusts the root CA, and the
   roles request 90-day server certificates for `<host>.home.arpa`
   (OPNsense gets its own through the API); a
   weekly workflow renews them 30 days before expiry, and Grafana mails
   an alert if one gets within 21 days of expiry or a guest stops
-  reporting it.
+  reporting it; blackbox probes check every web interface (also OPNsense)
+  and mail port and alert on failures and on served certificates below
+  14 days.
 - **Network services**: FreeRADIUS (WPA-Enterprise via PEAP/TTLS with a
   Vault certificate), the UniFi Network Application with MongoDB (also
   with a Vault certificate), and a
@@ -104,14 +119,17 @@ from environment secrets; the repository only holds examples (see
   aliases in PostgreSQL 19, managed in PostfixAdmin 4 on PHP 8.6 and
   nginx; optional smarthost).
 - **Proxmox metrics via OpenTelemetry**: the Proxmox VE 9.3 OpenTelemetry
-  metric server pushes OTLP to the Alloy gateway, which forwards to Mimir.
+  metric server pushes OTLP over HTTPS (certificate checked) to the Alloy
+  gateway, which forwards to Mimir; every deploy checks that the series
+  arrive, and Grafana alerts when they stop.
 - **Two CI systems, one toolchain**: GitHub Actions (lead) and GitLab CI
   (fallback) run the same `pvelabctl`, tool versions and variable names.
 - **Release archives**: tagging `vX.Y.Z` builds `pvelabctl` for Linux,
   macOS and Windows (amd64, arm64) as `.tar.gz` / `.zip`.
 - **Backups**: a vzdump job (`pvelabctl pve backup-job`) for the guests
-  OpenTofu cannot recreate - the runner with the state database and its
-  daily dumps, and Vault with a daily Raft snapshot.
+  OpenTofu cannot recreate or that hold history - the runner with the
+  state database and its daily dumps, Vault with a daily Raft snapshot,
+  Mimir and Loki; these four are also protected against deletion.
 - **Self-hosted state**: OpenTofu keeps the state in PostgreSQL 19 on the
   runner container (Unix socket, peer authentication, advisory locks),
   encrypted client-side with AES-GCM (`STATE_PASSPHRASE`); daily
@@ -127,7 +145,7 @@ flowchart LR
   R -->|OpenTofu| P
   R <-->|state, encrypted| S[(PostgreSQL on the runner)]
   R -->|Ansible| C[LXC + VM]
-  P -->|OTLP metrics| GW[Alloy gateway<br/>10.10.10.150]
+  P -->|OTLP metrics, HTTPS| GW[Alloy gateway<br/>10.10.10.151]
   C -->|logs + host metrics<br/>Alloy agents| GW
   GW --> MI[(Mimir)]
   GW --> LO[(Loki)]
@@ -136,7 +154,8 @@ flowchart LR
 ```
 
 1. `pvelabctl pve ...` (run locally) prepares the host: IaC API user,
-   bridges `vmbr1`/`vmbr2`, templates, OPNsense and the CI runner.
+   bridges `vmbr1`/`vmbr2`, templates, OPNsense and the CI runner; after
+   the first deploy `pvelabctl pve harden` closes the host.
 2. A deploy run on the runner executes `tofu apply`: one LXC/VM per
    entry in `config/infrastructure.yml`, the Ansible SSH key restricted to
    the runner's addresses, inventory `ansible/inventory/hosts.yml`.
@@ -147,16 +166,22 @@ flowchart LR
    on all other guests and finally Grafana - every web interface with a
    Vault certificate.
 4. `pvelabctl metrics register` registers the gateway as Proxmox
-   OpenTelemetry metric server (`otel-gateway`, OTLP/HTTP port 4318).
+   OpenTelemetry metric server (`otel-gateway`, OTLP over HTTPS on port
+   4318, certificate checked), `metrics check` waits for the Proxmox
+   series in Mimir, and `ci host-check` warns if the host firewall differs
+   from the hardening (read-only).
 
 Telemetry flow:
 
 | Source | Protocol | Gateway port | Backend |
 |---|---|---|---|
-| Proxmox VE (node, guests, storage) | OTLP/HTTP (JSON, gzip) | 4318 | Mimir (`/otlp`) |
-| Alloy agents: journal + `/var/log` | Loki push | 3100 | Loki |
-| Alloy agents: host metrics (node exporter) | Prometheus remote write | 9090 | Mimir |
-| Gateway itself | – | – | Loki / Mimir |
+| Proxmox VE (node, guests, storage) | OTLP/HTTPS (JSON, gzip) | 4318 | Mimir (`/otlp`) |
+| Alloy agents: journal + `/var/log` | Loki push over HTTPS | 3100 | Loki |
+| Alloy agents: host metrics (node exporter) | Prometheus remote write over HTTPS | 9090 | Mimir |
+| Gateway itself, blackbox probes | – | – | Loki / Mimir |
+
+All receivers use the gateway's lab certificate (`alloy.home.arpa`);
+OTLP/gRPC (4317) is TLS as well.
 
 ## Network plan
 
@@ -165,49 +190,57 @@ Telemetry flow:
 | `vmbr0` | `203.0.113.0/24` | WAN | `203.0.113.1` |
 | `vmbr1` | `10.10.10.0/24` | LAN (host `10.10.10.10`) | `10.10.10.1` (OPNsense) |
 | `vmbr2` | `10.10.20.0/24` | DMZ | `10.10.20.1` (OPNsense) |
+| – (WireGuard on OPNsense) | `10.10.30.0/24` | VPN (admin peer `10.10.30.2`) | `10.10.30.1` |
 
 | VM / CT | VMID | Address | Network | Type | Created by |
 |---|---|---|---|---|---|
 | opnsense-firewall | 999 | WAN `203.0.113.10`, LAN `10.10.10.1`, DMZ `10.10.20.1` | vmbr0/1/2 | VM | `pvelabctl pve opnsense` |
-| runner-ansible-lxc | 10011 | `10.10.10.11/24`, `10.10.20.11/24` | vmbr1/2 | LXC | `pvelabctl pve runner` |
+| runner-ansible-lxc | 10011 | `10.10.10.11/24`, `10.10.20.11/24` | vmbr1/2 | LXC (protected) | `pvelabctl pve runner` |
 | debian-vm | 10100 | `10.10.10.100/24` | LAN | VM (cloud-init), XFCE desktop via RDP | OpenTofu + Ansible |
-| alloy-gw-lxc | 10150 | `10.10.10.150/24` | LAN | LXC | OpenTofu |
-| mimir-lxc | 10151 | `10.10.10.151/24` | LAN | LXC | OpenTofu |
-| loki-lxc | 10152 | `10.10.10.152/24` | LAN | LXC | OpenTofu |
+| grafana-lxc | 10150 | `10.10.10.150/24` | LAN | LXC | OpenTofu |
+| alloy-gw-lxc | 10151 | `10.10.10.151/24` | LAN | LXC | OpenTofu |
+| mimir-lxc | 10152 | `10.10.10.152/24` | LAN | LXC (protected) | OpenTofu |
+| loki-lxc | 10153 | `10.10.10.153/24` | LAN | LXC (protected) | OpenTofu |
 | nginx-lxc | 20100 | `10.10.20.100/24` | DMZ | LXC | OpenTofu |
 | swarm-manager-01 | 10118 | `10.10.10.118/24` (DNS 1.1.1.1) | LAN | LXC, Docker Swarm manager + Portainer CE | OpenTofu + Ansible |
 | swarm-worker-01 | 10119 | `10.10.10.119/24` (DNS 1.1.1.1) | LAN | LXC, Docker Swarm worker | OpenTofu + Ansible |
 | k8s-master-01 | 10120 | `10.10.10.120/24` | LAN | VM, Kubernetes control plane + Headlamp (NodePort 30080) | OpenTofu + Ansible |
 | k8s-worker-01 | 10121 | `10.10.10.121/24` | LAN | VM, Kubernetes worker | OpenTofu + Ansible |
-| grafana-lxc | 20150 | `10.10.20.150/24` | DMZ | LXC | OpenTofu |
-| vault-lxc | 10160 | `10.10.10.160/24` | LAN | LXC, Vault PKI (root + intermediate CA), HTTPS 8200 | OpenTofu + Ansible |
+| vault-lxc | 10160 | `10.10.10.160/24` | LAN | LXC (protected), Vault PKI (root + intermediate CA), HTTPS 8200 | OpenTofu + Ansible |
 | radius-lxc | 10161 | `10.10.10.161/24` | LAN | LXC, FreeRADIUS (PEAP/TTLS) | OpenTofu + Ansible |
 | unifi-lxc | 10162 | `10.10.10.162/24` | LAN | LXC, UniFi Network Application + MongoDB (Docker), HTTPS 8443 | OpenTofu + Ansible |
 | mail-lxc | 20160 | `10.10.20.160/24` | DMZ | LXC, Postfix (submission 587) + Dovecot (IMAPS 993) + PostfixAdmin (HTTPS 443), PostgreSQL 19 | OpenTofu + Ansible |
 
-OPNsense (`config/opnsense-config.xml`), port forwards on WAN:
+Open from the internet (OPNsense WAN, `config/opnsense-config.xml`):
 
 | WAN port | Target | Service |
 |---|---|---|
-| 22 | `10.10.10.100:22` | SSH to debian-vm |
-| 3389 | `10.10.10.100:3389` | RDP to debian-vm (XFCE, Firefox ESR) |
-| 3000 | `10.10.20.150:3000` | Grafana (HTTPS) |
-| 8443 | `10.10.20.100:443` | nginx (HTTPS) |
+| UDP 51820 | OPNsense | WireGuard VPN (admin access) |
+| 8443 | `10.10.20.100:443` | nginx demo site (HTTPS) |
 
-DMZ → LAN rules: agents → gateway (3100, 9090), Grafana → Mimir (9009)
-and Loki (3100); everything else from the DMZ to the LAN is blocked (and
-logged) before the rule "DMZ allow Internet".
+Access model:
+
+| Target | Allowed from |
+|---|---|
+| Proxmox UI 8006, SSH 22 (host `10.10.10.10`) | VPN; the runner (API 8006 only); networks in `ADMIN_ALLOWED_SOURCES` (break-glass, on the public address) |
+| OPNsense GUI/SSH | debian-vm `10.10.10.100` only (runner: API 443, gateway: certificate probe); blocked from the rest of the LAN, the DMZ and the VPN |
+| RDP to debian-vm, every web interface, guest SSH | VPN (all lab networks) and LAN |
+
+DMZ → LAN rules: agents → gateway (3100, 9090); everything else from the
+DMZ to the LAN is blocked (and logged) before the rule "DMZ allow
+Internet". The anti-lockout rule of OPNsense is off: the rules above
+decide.
 
 The client VM accepts only the runner's Ansible key; add operator keys
 with `ssh_keys: ["ssh-ed25519 ..."]` under its entry in
-`config/infrastructure.yml` to use the WAN SSH forward.
+`config/infrastructure.yml` to log in over the VPN.
 
 ## Requirements
 
 | What | Details |
 |---|---|
-| Proxmox VE | 9.3 or newer (OpenTelemetry metric server) on a dedicated server, root access |
-| Workstation | `pvelabctl` (release binary for Linux, macOS or Windows, or `go run`); network access to the host on 8006 (API) and/or 22 (SSH) |
+| Proxmox VE | 9.3 or newer (OpenTelemetry metric server) on a dedicated server, root access; CPU with AVX (MongoDB of UniFi) |
+| Workstation | `pvelabctl` (release binary for Linux, macOS or Windows, or `go run`); network access to the host on 8006 (API) and/or 22 (SSH) - after `pve harden` through the VPN or from `ADMIN_ALLOWED_SOURCES`; a WireGuard client |
 | GitHub | this repository, environment `production` with the secrets below |
 | State | PostgreSQL 19 in the runner container, set up by `pvelabctl pve runner` / `pve state-db`; nothing external |
 | Runner LXC | created by `pvelabctl pve runner` (Go preinstalled); jobs install their own toolchain |
@@ -268,8 +301,11 @@ export OPNSENSE_WAN_ADDRESS=<address> OPNSENSE_WAN_PREFIX=<prefix> OPNSENSE_WAN_
 read -rs OPNSENSE_ROOT_PASSWORD && export OPNSENSE_ROOT_PASSWORD
 export OPNSENSE_API_KEY="$(openssl rand -base64 30)"
 read -rs OPNSENSE_API_SECRET && export OPNSENSE_API_SECRET   # 32-72 characters
+# WireGuard keys once into a local file (0600, never into GitHub), then load it
+pvelabctl wireguard keys -o ~/.config/pvelab-secrets
+set -a; . ~/.config/pvelab-secrets; set +a
 pvelabctl pve ssh-key   # once: creates ~/.ssh/iac, authorizes it (root password)
-pvelabctl pve setup     # user, bridges, LXC + VM template, OPNsense
+pvelabctl pve setup     # user, bridges, LXC + VM template, OPNsense (config imported)
 ```
 
 Run the commands inside the checkout, so values written back land in
@@ -287,17 +323,22 @@ pvelabctl pve ssh-key
 ```
 
 1. `pve setup` asks to trust the API certificate and for the `root@pam`
-   password, then prints `PM_API_URL`, `PM_API_TOKEN_ID` and
+   password, then prints `PM_API_URL` (the host's LAN address
+   `https://10.10.10.10:8006/api2/json`, which the runner uses; the API
+   certificate gets that address), `PM_API_TOKEN_ID` and
    `PM_API_TOKEN_SECRET` - store them as secrets (see below). A rerun keeps
    an existing token (CI stays valid); `pve user --rotate` replaces it. It also
    updates LXC template and VM template ID in `config/infrastructure.yml`;
    commit that change if it differs.
-2. Start OPNsense (VM 999), press a key in the Proxmox console when
-   `opnsense-importer` asks and choose `cd0`; the config is imported.
-   Then remove the ISO (it holds the password hashes and the WebGUI
-   key): `pvelabctl pve opnsense-eject`. The web GUI answers on
-   `https://10.10.10.1` with a self-signed certificate until the first
-   deploy replaces it with one from Vault.
+2. OPNsense (VM 999) is created, booted and its configuration imported
+   through the serial console; `pvelabctl` waits for the LAN address in
+   the boot banner, restarts the VM cleanly and removes the config ISO (it
+   holds the password hashes and keys). If that fails it prints the
+   manual way (`qm terminal 999`, `opnsense-importer cd0`, then
+   `pvelabctl pve opnsense-eject`); `pve opnsense --manual-import` skips
+   the automation. The web GUI answers on `https://10.10.10.1` with a
+   self-signed certificate until the first deploy replaces it with one
+   from Vault.
 3. `pvelabctl pve runner` creates the runner (default `github`; paste the
    token from *Settings → Actions → Runners → New self-hosted runner*).
 4. State database: `pvelabctl pve runner` already installed PostgreSQL 19
@@ -319,6 +360,24 @@ pvelabctl pve ssh-key
    `POSTFIXADMIN_ADMIN_PASSWORD`, `OPNSENSE_API_KEY`, `OPNSENSE_API_SECRET`
    (rules in [Required](#required-environment-production)).
 6. In GitHub: *Actions → Deploy → Run workflow → `apply`*.
+7. Close the host: `pvelabctl pve harden`, from the VPN (see
+   [WireGuard](#wireguard-vpn)) or from an address in
+   `ADMIN_ALLOWED_SOURCES` (export it locally with the same value as the
+   secret). The first time, the host has no route back into the VPN yet:
+   run it from an address in `ADMIN_ALLOWED_SOURCES`, or let it install
+   only that route and run it again through the VPN. It refuses to lock
+   out the current connection and arms a rollback before it touches the
+   firewall (the firewall switches itself off after 3 minutes unless new
+   SSH and web UI connections work). It also installs the lab root CA
+   (compared with the one Vault serves) and registers the metric server:
+   on the first deploy the host cannot check the gateway certificate yet,
+   so *Register Proxmox metric server* and *Check the Proxmox metrics*
+   only warn until then.
+8. By hand on the host (not automated): a second factor (TOTP) for
+   `root@pam` (*Datacenter → Permissions → Two Factor*), `apt full-upgrade`
+   with a reboot when a new kernel is installed, a notification target
+   (*Datacenter → Notifications*), and a look at
+   `/root/.ssh/authorized_keys` for keys you do not know.
 
 Every step is also a single command (`pvelabctl pve --help`):
 
@@ -329,17 +388,22 @@ Every step is also a single command (`pvelabctl pve --help`):
 | `pve bridges` | API |
 | `pve vm-template` | API + SSH (`virt-customize`) |
 | `pve lxc-template` | API (+ SSH `pveam update`) |
-| `pve opnsense [--image-url]` | API + SSH (image, config ISO) |
-| `pve runner [--ci github\|gitlab] [--url]` | API + SSH (`pct exec`) |
+| `pve opnsense [--image-url] [--manual-import]` | API + SSH (image, config ISO, serial console for the import) |
+| `pve runner [--ci github\|gitlab] [--url] [--ansible-key-file]` | API + SSH (`pct exec`); `--ansible-key-file` reuses an existing Ansible key (see [Operations](#operations)) |
 | `pve state-db` | API + SSH (`pct exec`): PostgreSQL 19 for the state in the runner container |
 | `pve opnsense-eject` | API: empty the CD drive, delete the config ISO |
 | `pve runner-register [--url]` | API + SSH (`pct exec`): move the runner to another repository |
 | `pve runner-ca` | API + SSH (`pct exec`): trust the Proxmox root CA in the runner |
 | `pve backup-job` | API: vzdump job `pvelab` from `backup` in the declaration (runner, Vault) |
+| `pve harden [--force]` | API + SSH: host firewall (DROP; VPN, runner, `ADMIN_ALLOWED_SOURCES`), sshd, fail2ban, security updates, sysctl, VPN route, lab root CA, API certificate with the LAN address |
 | `pve teardown` | API |
 | `infra sync` | API |
-| `metrics register [--gateway]` | API token (CI) |
+| `metrics register [--gateway]` | API token (CI): metric server `otel-gateway`, HTTPS with certificate check |
+| `metrics check [--ca] [--wait] [--strict]` | Mimir from the runner: the Proxmox series arrive (fails if some are missing, warns if none arrive) |
 | `ci mask-nodes` | API token (CI) |
+| `ci host-check` | API token (CI), read-only: warnings when the host firewall differs from `pve harden` |
+| `ci tofu-replace [--group]` | `-replace` arguments for the guests of a group (deploy option `rebuild_kubernetes`) |
+| `wireguard keys [-o]`, `wireguard client-config [-o]` | – (local): VPN keys, wg-quick file of the admin peer |
 | `tools install [--dev]` | – |
 | `opnsense webgui-cert-check\|webgui-cert-install` | OPNsense API from the runner (role `opnsense_cert`): check the web GUI certificate, install one from Vault |
 | `opnsense dns-sync [--check]` | OPNsense API from the runner (role `opnsense_dns`): Unbound host overrides = hostnames and `dns_names` of the declaration (own entries are marked; entries made by hand stay) |
@@ -358,8 +422,9 @@ is the same lab. The WAN side of OPNsense (address, prefix, gateway) and
 its root password come from the secrets `OPNSENSE_WAN_ADDRESS`,
 `OPNSENSE_WAN_PREFIX`, `OPNSENSE_WAN_GATEWAY` and `OPNSENSE_ROOT_PASSWORD`;
 `pvelabctl pve opnsense` fills them into `config/opnsense-config.xml`
-together with the API key of root (`OPNSENSE_API_KEY`, bcrypt hash of
-`OPNSENSE_API_SECRET`) and an initial self-signed web GUI certificate whose
+together with the API key of the user `pvelab` (`OPNSENSE_API_KEY`, bcrypt
+hash of `OPNSENSE_API_SECRET`), the WireGuard keys (`OPNSENSE_WG_*`) and an
+initial self-signed web GUI certificate whose
 key is derived from `OPNSENSE_API_SECRET` (HKDF-SHA256): the runner knows
 the secret and thereby the public key, so it authenticates the firewall
 before it sends the API credentials, without a copy of the certificate.
@@ -371,13 +436,14 @@ before it sends the API credentials, without a copy of the certificate.
 | Input | Values | Default |
 |---|---|---|
 | `action` | `plan`, `apply`, `destroy` | – (required) |
+| `rebuild_kubernetes` | replace the Kubernetes VMs: a new, empty cluster with the pinned versions (`plan`/`apply`) | off |
 
 ### Required (environment `production`)
 
 | Name | Secret | Description |
 |---|---|---|
 | `STATE_PASSPHRASE` | yes | Passphrase of the OpenTofu state and plan encryption (at least 16 characters); keep a copy outside GitHub |
-| `PM_API_URL` | secret | `https://<host>:8006/api2/json`, printed by `pve user` |
+| `PM_API_URL` | secret | `https://10.10.10.10:8006/api2/json` (the host's LAN address: the host firewall only lets the runner in there), printed by `pve user` |
 | `PM_API_TOKEN_ID` | secret | `iac@pve!iac-token`, printed by `pve user` |
 | `PM_API_TOKEN_SECRET` | yes | API token secret, printed by `pve user` |
 | `LXC_ROOT_PASSWORD` | yes | Root password of every LXC, at least 12 characters (console only; SSH is key-only) |
@@ -388,12 +454,17 @@ before it sends the API credentials, without a copy of the certificate.
 | `UNIFI_MONGO_ROOT_PASSWORD` | yes | MongoDB root password (same rules); only read on the first start |
 | `MAIL_PASSWORD` | yes | Password of the mailbox `homelab@home.arpa` (12+ characters); set on every deploy |
 | `POSTFIXADMIN_ADMIN_PASSWORD` | yes | Password of the PostfixAdmin superadmin `admin@home.arpa` (12+ characters); set on every deploy |
-| `OPNSENSE_API_KEY` | yes | API key of the OPNsense user root, 20-128 characters of `A-Z a-z 0-9 + / = . _ -` (e.g. `openssl rand -base64 30`); the same value as for `pvelabctl pve opnsense` |
+| `OPNSENSE_API_KEY` | yes | API key of the OPNsense user `pvelab` (only the trust, service status and Unbound pages), 20-128 characters of `A-Z a-z 0-9 + / = . _ -` (e.g. `openssl rand -base64 30`); the same value as for `pvelabctl pve opnsense` |
 | `OPNSENSE_API_SECRET` | yes | Its secret, 32-72 characters; the same value as for `pvelabctl pve opnsense` (also used by *Renew certificates*) |
 | `MAIL_RELAYHOST`, `MAIL_RELAY_USER`, `MAIL_RELAY_PASSWORD` | no | Smarthost for outgoing mail, e.g. `[smtp.example.com]:587` with login; empty = direct delivery |
 | `PVE_NODE` | secret | Optional: node name, only needed if the host has several nodes (empty = the only node). A secret, not a run input, so it stays out of the public logs (GitLab: variable `PVE_NODE`) |
-| `DESKTOP_PASSWORD` | yes | RDP password of user `desktop` on debian-vm (at least 12 characters, no sudo, no SSH); reachable from WAN, so use a long random password |
+| `DESKTOP_PASSWORD` | yes | RDP password of user `desktop` on debian-vm (at least 12 characters, no sudo, no SSH; RDP only through the VPN) |
+| `ADMIN_ALLOWED_SOURCES` | no | Break-glass: comma-separated IPv4 networks (e.g. `198.51.100.0/24`) that may reach Proxmox 22/8006 on its public address; empty = only through the VPN. Applied by `pve harden` (locally), compared by *Check the host hardening* |
 | `PORTAINER_ADMIN_PASSWORD` | yes | Portainer CE admin password (user `admin`, at least 12 characters); becomes the Docker secret `portainer_admin_password`, used on Portainer's first start |
+
+Local only, never in GitHub: `OPNSENSE_WG_SERVER_KEY`, `OPNSENSE_WG_PEER_KEY`
+and `OPNSENSE_WG_PSK` (`pvelabctl wireguard keys`), read by
+`pve opnsense` and `wireguard client-config`.
 
 All values are environment secrets (none are variables, so nothing
 installation-specific appears in public logs); Deploy also masks the
@@ -406,9 +477,9 @@ show. GitLab uses the same names as CI/CD variables (masked). `GRAFANA_ADMIN_PAS
 | File | Content |
 |---|---|
 | `config/infrastructure.yml` | Host, bridges, DNS domain (`network.domain`), templates, OPNsense, runner, every LXC/VM incl. Ansible `groups` and DNS names (`dns_names`) |
-| `config/opnsense-config.xml` | Complete OPNsense configuration (imported from the config ISO) |
+| `config/opnsense-config.xml` | Complete OPNsense configuration (imported from the config ISO); addresses, networks, domain, VPN and the guests its rules name are placeholders filled from `config/infrastructure.yml` (`opnsense.lan_address`, `dmz_address`, `dmz_bridge`, `wireguard`, the groups `clients`, `alloy_gateway`, `webservers`) |
 | `config/portainer-agent-stack.yml` | Docker Swarm stack: Portainer CE with an agent on every node; deployed by Ansible (role `portainer`) on the first swarm manager (`PORTAINER_NODE_ID`), UI on 9443 (HTTPS only, lab certificate) |
-| `terraform/versions.tf` | State backend (PostgreSQL on the runner, `PG_CONN_STR`) and state encryption |
+| `tofu/versions.tf` | State backend (PostgreSQL on the runner, `PG_CONN_STR`) and state encryption |
 | `ansible/inventory/group_vars/all.yml` | Endpoints from the inventory, Grafana password (from env) |
 | `ansible/roles/*/defaults/main.yml` | Pinned versions, ports, retention (`mimir_retention` 30d, `loki_retention` 168h) |
 
@@ -424,8 +495,11 @@ show. GitLab uses the same names as CI/CD variables (masked). `GRAFANA_ADMIN_PAS
 | `Release` (`release.yml`) | tag `v*.*.*` | GitHub-hosted | `release` (pvelabctl archives for Linux/macOS/Windows + `SHA256SUMS`) |
 
 - `plan` - shows the changes, nothing is modified.
-- `apply` - plan + apply, Ansible, metric server registration.
-- `destroy` - removes all OpenTofu-managed VMs/LXCs.
+- `apply` - plan + apply, Ansible, metric server registration, metrics
+  and host hardening check.
+- `destroy` - removes the OpenTofu-managed VMs/LXCs except the
+  protected ones (Vault, Mimir, Loki: data OpenTofu cannot recreate);
+  `pvelabctl pve teardown` removes those too.
 
 Runs are serialised (`concurrency: deploy-production`), the renewal
 included. GitHub mails the repository owner when a scheduled run fails.
@@ -448,6 +522,43 @@ production → Stop*. Certificate renewal: a pipeline schedule on `main`
 
 ## Operations
 
+### WireGuard VPN
+
+The admin peer (`10.10.30.2`) reaches every lab network and the Proxmox
+host; Unbound on OPNsense resolves the lab names for it.
+
+```bash
+set -a; . ~/.config/pvelab-secrets; set +a   # OPNSENSE_WG_*, OPNSENSE_WAN_ADDRESS
+pvelabctl wireguard client-config -o pvelab.conf
+qrencode -t ansiutf8 < pvelab.conf   # phone; desktop: import the file
+rm pvelab.conf                       # it holds the peer's private key
+```
+
+Then `https://10.10.10.10:8006` (Proxmox), `ssh root@10.10.10.10`, RDP to
+`10.10.10.100` and the web interfaces below work through the tunnel. New
+keys (`wireguard keys` into a fresh file) take effect with a re-created
+OPNsense.
+
+### Upgrade of an existing lab
+
+An OPNsense created before the WireGuard version keeps its old rules
+(WAN forwards for SSH, RDP and Grafana, root API key) - the deploy does
+not rewrite the firewall. Order:
+
+1. Secrets: `pvelabctl wireguard keys -o ~/.config/pvelab-secrets`
+   (local), optionally `ADMIN_ALLOWED_SOURCES`; keep `PM_API_URL` for now.
+2. Re-create OPNsense: `qm stop 999 && qm destroy 999` on the host, then
+   `pvelabctl pve opnsense` (new config: VPN, user `pvelab`, no
+   forwards). On the runner delete `~/.cache/pvelab/opnsense-enrolled`.
+3. *Deploy → apply*: Grafana, the gateway, Mimir and Loki get their new
+   VMIDs and addresses (their history is lost); a second *apply* helps if
+   a new VMID was still taken by an old guest.
+4. `pvelabctl pve user` (API certificate with the LAN address, prints
+   the new `PM_API_URL`) - set the secret.
+5. Test the VPN, then `pvelabctl pve harden` through it.
+
+### Day-to-day
+
 - **Change the lab**: edit `config/infrastructure.yml`, open a PR, merge,
   run *Deploy → plan*, then *apply*.
 - **DNS names**: add a name to `dns_names` of a guest (lower-case letters,
@@ -467,7 +578,7 @@ production → Stop*. Certificate renewal: a pipeline schedule on `main`
 
   | Service | URL | Reachable from |
   |---|---|---|
-  | Grafana | `https://grafana.home.arpa:3000`, WAN `https://203.0.113.10:3000` | LAN, DMZ, WAN |
+  | Grafana | `https://grafana.home.arpa:3000` | LAN, VPN |
   | nginx | `https://www.home.arpa`, WAN `https://203.0.113.10:8443` | LAN, DMZ, WAN |
   | PostfixAdmin | `https://mail.home.arpa` (also `postfixadmin.home.arpa`) | LAN, DMZ |
   | Portainer CE | `https://portainer.home.arpa:9443` | LAN |
@@ -475,28 +586,24 @@ production → Stop*. Certificate renewal: a pipeline schedule on `main`
   | Vault | `https://vault.home.arpa:8200` | LAN |
   | UniFi | `https://unifi.home.arpa:8443` | LAN |
   | Mimir, Loki (API, status pages) | `https://mimir.home.arpa:9009`, `https://loki.home.arpa:3100/services` (Loki has no start page; `loki.home.arpa` leads there) | LAN, Grafana |
-  | OPNsense | `https://opnsense.home.arpa` | LAN |
+  | OPNsense | `https://opnsense.home.arpa` | debian-vm only |
 
   Every guest also answers as `<hostname>.home.arpa` (e.g.
-  `grafana-lxc.home.arpa`), and the addresses (e.g. `10.10.20.150`) work
+  `grafana-lxc.home.arpa`), and the addresses (e.g. `10.10.10.150`) work
   as before: they are in the certificates as well.
-  From WAN the certificates are not publicly trusted (browser warning
-  unless the root CA is imported).
+  Clients without the lab root CA (e.g. a VPN laptop) see a browser
+  warning until they import it.
 - **Grafana**: datasources
   `Mimir` and `Loki` (HTTPS), dashboards *Monitoring* (Proxmox, PromQL) and
   *Logging* are provisioned. Host metrics of every guest are in Mimir
   (`node_*`, label `instance`).
 - **Desktop (debian-vm)**: XFCE with Firefox ESR via RDP on
-  `203.0.113.10:3389` (port forward; e.g. *Windows App* on macOS,
+  `10.10.10.100:3389` through the VPN (e.g. *Windows App* on macOS,
   `mstsc` on Windows, Remmina on Linux), user `desktop` with
   `DESKTOP_PASSWORD` (TLS only). On first connect compare the certificate
   fingerprint with the one the Deploy log prints (task *Show the RDP
-  certificate fingerprint*). An existing OPNsense gets the forward only by
-  re-deploying it with `pvelabctl pve opnsense` (which renders
-  `config/opnsense-config.xml` with the WAN values and the root password)
-  or by adding the NAT and filter rule by hand - never import the
-  repository file directly, it only contains placeholders.
-  From there the LAN-only UIs (Portainer, Headlamp) open in Firefox.
+  certificate fingerprint*). It is the only client that may open the
+  OPNsense GUI.
 - **Docker Swarm / Portainer**: Portainer CE on
   `https://10.10.10.118:9443` (LAN only, no port forward; e.g. from
   debian-vm), user `admin` with `PORTAINER_ADMIN_PASSWORD` (passed as
@@ -506,14 +613,21 @@ production → Stop*. Certificate renewal: a pipeline schedule on `main`
   `systemctl status ingress-sbox-ipforward` is *active (exited)* on both,
   Portainer shows the swarm with both agents.
 - **Kubernetes / Headlamp**: Headlamp on `https://10.10.10.120:30080`
-  (LAN only, TLS secret `headlamp-tls`); log in with a token from the control plane, e.g. on the
-  runner (`pct enter 10011` on the host, then as user `runner`):
-  `ssh -i ~/.ssh/ansible_id_ed25519 debian@10.10.10.120 sudo kubectl -n headlamp create token headlamp`
-  (service account bound to `cluster-admin`, token valid 1 hour).
+  (LAN/VPN, TLS secret `headlamp-tls`); log in with a short-lived token
+  (1 hour) from the control plane, e.g. on the runner (`pct enter 10011`
+  on the host, then as user `runner`):
+  `ssh -i ~/.ssh/ansible_id_ed25519 debian@10.10.10.120 sudo kubectl -n headlamp create token headlamp-viewer`
+  (read-only, ClusterRole `view`) or `... create token headlamp-admin`
+  (`cluster-admin`). The Headlamp pod itself has no cluster rights.
   `kubectl` works on k8s-master-01 for `root` and `debian`. Acceptance:
   `kubectl get nodes` shows both nodes *Ready*, `kubectl -n kube-system get
   pods -l k8s-app=cilium` all *Running*. Pods use `10.244.0.0/16`,
   services `10.96.0.0/12` (no overlap with the lab networks).
+  **Kubernetes upgrade** (new `kubernetes_version`, Cilium or Headlamp
+  versions in the roles): *Deploy → apply* with `rebuild_kubernetes`
+  replaces both VMs with a fresh cluster - workloads and their data are
+  gone, so keep them in Git. Without the option an existing cluster keeps
+  its version.
 - **PKI**: Vault UI and API on `https://10.10.10.160:8200`. The root CA
   is in the trust store of every guest and in
   `~/.cache/pvelab/homelab-root-ca.pem` on the runner; import it into
@@ -532,15 +646,20 @@ production → Stop*. Certificate renewal: a pipeline schedule on `main`
 - **Certificate renewal**: server certificates last 90 days. *Renew
   certificates* (weekly) and every `apply` reissue those in their last
   30 days and reload the services (Vault, FreeRADIUS, UniFi, Postfix,
-  Dovecot, nginx, Grafana, Mimir, Loki, Portainer, Headlamp; OPNsense
-  through its API). Each guest exports the expiry (`homelab_cert_not_after_seconds`, hourly).
+  Dovecot, nginx, Grafana, Mimir, Loki, the Alloy gateway, Portainer,
+  Headlamp; OPNsense through its API; an already expired OPNsense lab
+  certificate is accepted for this renewal only). Each guest exports the expiry (`homelab_cert_not_after_seconds`, hourly).
   Grafana (folder *Homelab*) mails `homelab@home.arpa`: *Lab certificate
   expires soon* below 21 days (or without any data), *Lab certificate
   metric missing* when a certificate guest has not reported for 3 hours.
+  The blackbox probes of the gateway add *Service probe failed* (a web
+  interface or mail port unreachable for 10 minutes), *Served certificate
+  expires soon* (below 14 days, also for OPNsense) and *Proxmox metrics
+  missing* (no Proxmox series for 15 minutes).
   Other notification policies of Grafana are not changed.
 - **Backups**: `pvelabctl pve backup-job` creates the vzdump job `pvelab`
   (*Datacenter → Backup*) from `backup` in `config/infrastructure.yml`:
-  runner and Vault, daily, 7 daily and 4 weekly kept. Inside, the runner
+  runner, Vault, Mimir and Loki, daily, 7 daily and 4 weekly kept. Inside, the runner
   keeps a state dump per weekday and Vault 14 daily Raft snapshots
   (`/var/backups/vault`, written by `pvelabctl guest vault snapshot`). Restore Vault by restoring the container from
   the vzdump backup: it contains the data, the snapshots and
@@ -556,7 +675,10 @@ production → Stop*. Certificate renewal: a pipeline schedule on `main`
   LAN and DMZ; no WAN port forward. Grafana sends its alerts there
   (submission, same login). `abuse@`, `hostmaster@`, `postmaster@` and
   `webmaster@` are aliases of it.
-- **PostfixAdmin**: `https://10.10.20.160`, superadmin `admin@home.arpa`
+- **PostfixAdmin**: `https://10.10.20.160`; an upgrade
+  (`mail_postfixadmin_version`) unpacks the new release next to the old
+  one, switches the symlink `current` and keeps only the previous release
+  (with its own `templates_c` cache) for a rollback. Superadmin `admin@home.arpa`
   / `POSTFIXADMIN_ADMIN_PASSWORD`; domains, mailboxes and aliases created
   there work right away (Postfix and Dovecot read the same PostgreSQL
   database `postfixadmin`; mail under `/var/vmail/<domain>/<user>`).
@@ -565,7 +687,7 @@ production → Stop*. Certificate renewal: a pipeline schedule on `main`
   other accounts are not touched. `setup.php` is blocked (the schema and
   the superadmin come from Ansible).
 - **Teardown**: *Deploy → destroy*, then `pvelabctl pve teardown` removes
-  runner, OPNsense, templates, the bridges it created (comment contains
+  the protected guests (Vault, Mimir, Loki), runner, OPNsense, templates, the bridges it created (comment contains
   `[pvelab]`; others are kept), IaC user/role, config ISO and the metric
   server entry. Only guests whose VMID **and** name match the
   declaration (and VM templates named `templates.vm_name` on the node) are
@@ -573,14 +695,56 @@ production → Stop*. Certificate renewal: a pipeline schedule on `main`
   dump from `/var/backups/tofu-state` first if you need it. The SSH key
   authorized by `pve ssh-key` is kept (remove it from
   `/root/.ssh/authorized_keys` on the host when it is no longer needed).
+  Teardown removes OPNsense and with it the VPN: it refuses to run over
+  the LAN address or while the host firewall only allows the VPN - set
+  `ADMIN_ALLOWED_SOURCES` and run `pve harden` first (or switch the
+  firewall off). The firewall objects of `pve harden` stay.
 - **State recovery**: restore the latest dump from
   `/var/backups/tofu-state` (or the runner container from its vzdump) with
   `pg_restore`; the same `STATE_PASSPHRASE` decrypts it.
+- **New runner container**: keep the Ansible key, or the guests no longer
+  accept the runner (the VM only gets a new key through cloud-init, which
+  does not remove the old one). Copy `~/.ssh/ansible_id_ed25519` from the
+  old runner to your workstation (`pct pull 10011
+  /home/runner/.ssh/ansible_id_ed25519 ./ansible_id_ed25519` on the host,
+  then keep it 0600 outside the repository), then `pvelabctl pve runner
+  --ansible-key-file ./ansible_id_ed25519`: the key goes straight into the
+  container (0600, owner `runner`), never into GitHub, arguments or logs.
+- **Host restart**: OPNsense starts first (startup order 1, 30 s delay),
+  then the runner (2), then the OpenTofu guests.
+- **Rotate the OPNsense API secret**: *System → Access → Users → pvelab →
+  API keys* (from debian-vm) create a new key, store key and secret as
+  `OPNSENSE_API_KEY`/`OPNSENSE_API_SECRET`, delete the old key. A
+  re-created firewall takes the values from the secrets.
+- **Change `network.domain`**: the Vault role and the intermediate CA are
+  bound to the domain, so the lab needs a new PKI: on the host `pct set
+  10160 --protection 0`, `pct stop 10160`, `pct destroy 10160`; delete
+  `~/.cache/pvelab/opnsense-enrolled` on the runner and re-create OPNsense
+  (`pvelabctl pve opnsense`; its certificate is from the old CA); run
+  *apply* (new Vault, new certificates everywhere); `pvelabctl pve harden`
+  (new root CA on the host); import the new root CA on your clients.
 
 ## Security
 
+- WireGuard: OPNsense passes VPN traffic only to the networks in
+  `opnsense.wireguard.routes` (alias `VPNRoutes`), the same list the peer
+  configuration routes.
 - Runtime secrets live only in the GitHub environment / GitLab CI
-  variables.
+  variables; the WireGuard keys and the Ansible key backup only on the
+  admin workstation.
+- Proxmox host (`pvelabctl pve harden`): Proxmox firewall with incoming
+  policy DROP - SSH and web UI from the VPN (ipset `management`), the API
+  from the runner (`pvelab-runner`) and the break-glass networks
+  (`pvelab-admin`), then a managed DROP for 22/8006 from anywhere else,
+  ahead of all other rules (an unrelated ACCEPT rule cannot reopen them);
+  rpcbind, spiceproxy and everything else closed. The firewall settings
+  are cluster-wide: `harden` refuses a cluster with more than one node.
+  A failed rerun keeps a still-reachable host's firewall on.
+  sshd keys only (`PermitRootLogin prohibit-password`), no forwarding,
+  `MaxAuthTries 3`; fail2ban on SSH and the web UI log-in; daily Debian
+  security updates; no ICMP redirects; the IaC token expires after a year
+  (`pve user --rotate` renews it). Every deploy compares the firewall
+  read-only and warns about differences.
 - `pvelabctl` pins the API certificate after asking (or via
   `--fingerprint`) before it sends the root password; in the deploy, the
   optional secret `PVE_FINGERPRINT` pins it for the token; SSH host keys are
@@ -599,7 +763,7 @@ production → Stop*. Certificate renewal: a pipeline schedule on `main`
   workflow in a pull request could target it: keep *Require approval for
   all external contributors* (Settings → Actions) and never approve
   workflow runs of fork pull requests that touch `.github/`.
-- The API token (`iac@pve!iac-token`) is privilege-separated with its own
+- The API token (`iac@pve!iac-token`, expires after one year) is privilege-separated with its own
   ACL (role `IaCRole` on `/`) and has only what OpenTofu and the metric
   server registration need: guest allocation, configuration and
   power, storage space, bridge use, guest-agent read access and
@@ -612,8 +776,11 @@ production → Stop*. Certificate renewal: a pipeline schedule on `main`
   files (AES-GCM, key from `STATE_PASSPHRASE` via PBKDF2) before they reach
   PostgreSQL, which only listens on its Unix socket in the runner container.
 - `config/opnsense-config.xml` holds placeholders only; the root password
-  hash, the API key with the hash of its secret, the WAN addresses and
-  the initial WebGUI key are filled in at deploy time. The resulting
+  hash, the API key with the hash of its secret, the WireGuard keys, the
+  WAN addresses and the initial WebGUI key are filled in at deploy time.
+  The API key belongs to the user `pvelab` (random password, no GUI
+  log-in), which may only use the trust, service status and Unbound pages;
+  `root` has no API key. The resulting
   config ISO on the host contains them;
   `pvelabctl pve opnsense-eject` deletes it after the import.
 - The runner sends the OPNsense API credentials only to a server that
@@ -676,8 +843,9 @@ production → Stop*. Certificate renewal: a pipeline schedule on `main`
   Not applied: FIPS-only cryptography, an `auditd` rule set, login
   banners, AppArmor profiles per service, user namespaces for Docker
   (Swarm and Portainer need the default).
-- The telemetry endpoints (gateway, Mimir, Loki) have no authentication;
-  they are only reachable inside LAN/DMZ.
+- The telemetry endpoints (gateway, Mimir, Loki) use TLS but no
+  authentication; they are only reachable inside the lab (the DMZ only
+  reaches the gateway's agent ports).
 
 ## Design notes
 
@@ -709,67 +877,24 @@ production → Stop*. Certificate renewal: a pipeline schedule on `main`
 
 ## Limitations
 
-- OPNsense has to be imported manually in the console (`opnsense-importer`).
-- Mimir and Loki run as single processes with filesystem storage - fine
-  for the lab, not highly available.
+- Mimir and Loki run as single processes with filesystem storage (backed
+  up daily) - fine for the lab, not highly available.
 - The Proxmox metric names come from the OpenTelemetry plugin of PVE 9.3
   (`proxmox_node_*`, `proxmox_vm_*`, `proxmox_storage_*`) and may change
-  with later Proxmox releases.
-- The runner generates a new Ansible SSH key. On the next apply OpenTofu
-  replaces the containers; the VM only gets the new key through a
-  cloud-init update, which does not remove the old key. Copy
-  `~/.ssh/ansible_id_ed25519*` to a new runner to avoid both.
-- After a host reboot OPNsense starts first (startup order 1), then the
-  runner (2), then the OpenTofu guests.
-- Existing GitLab runners created before `pvelabctl` have no Go; recreate
-  them with `pvelabctl pve runner --ci gitlab`.
-- Grafana is reachable from WAN on port 3000 (HTTPS with the lab
-  certificate, not publicly trusted); use a strong
-  `GRAFANA_ADMIN_PASSWORD`.
-- RDP to debian-vm is reachable from WAN (port 3389, self-signed
-  certificate) and only protected by `DESKTOP_PASSWORD`; the user
-  `desktop` has no sudo and cannot log in via SSH, only group `tsusers`
-  may log in, and OPNsense limits new connections to 10 per minute and
-  source. Restrict the source of the rule "WAN RDP to LAN" to your own
-  address where possible.
-- Portainer (LAN only) controls Docker on the swarm nodes; use a strong
-  `PORTAINER_ADMIN_PASSWORD`. It runs on the first swarm manager only
-  (its certificate lives there).
-- The OPNsense web GUI certificate has no expiry metric (no Alloy agent
-  on the firewall); the weekly renewal replaces it 30 days before expiry,
-  a failure shows in the workflow run. Changing `OPNSENSE_API_SECRET`
-  needs a new API key in OPNsense (*System → Access → Users → root*) or
-  a re-deployed firewall.
-- An OPNsense created before this version (plain HTTP web GUI, no API
-  key) cannot be migrated by the deploy: re-create it with
-  `pvelabctl pve opnsense` (with `OPNSENSE_API_KEY`/`OPNSENSE_API_SECRET`)
-  before the first deploy, or the OPNsense plays fail.
-- If the OPNsense web GUI certificate ever expires (no renewal for 60
-  days), the runner refuses the firewall: import a new certificate by
-  hand (*System → Trust*), or re-create the firewall.
-- The WAN URLs (public IP of the Proxmox host) show a certificate
-  warning: the lab certificates contain the internal names and
-  addresses, not the public IP.
-- A new `kubernetes_version` applies to new clusters only; an existing
-  cluster keeps its control plane until `kubeadm upgrade` is run by hand
-  or the cluster is re-created.
-- The first deploy with internal DNS restarts every container once
-  (OpenTofu changes its resolver).
-- Changing `network.domain` later needs a new PKI: the Vault role and
-  the intermediate CA are bound to the domain.
-- The API key of OPNsense belongs to `root` (full rights); fine for the
-  lab, production setups use a user limited to the trust, service and
-  Unbound pages.
-- PostfixAdmin's `templates_c` cache and the old release directories in
-  `/opt/postfixadmin` stay after an upgrade of `mail_postfixadmin_version`
-  (the symlink `current` switches).
-- The mail server delivers for `home.arpa` only and is not reachable from
-  WAN: public mail needs a real domain, MX/SPF/DKIM records and a
-  publicly trusted certificate (ACME).
-- MongoDB (UniFi) needs a CPU with AVX. Changing the MongoDB passwords
-  later needs a manual change in MongoDB as well.
-- Headlamp (LAN only, plain HTTP) needs a short-lived service account
-  token for every login; the token grants `cluster-admin`.
+  with a Proxmox release; the deploy check and the *Proxmox metrics
+  missing* alert show it, the dashboard then needs new names.
+- Portainer (LAN/VPN only) controls Docker on the swarm nodes; use a
+  strong `PORTAINER_ADMIN_PASSWORD`. It runs on the first swarm manager
+  only (its certificate lives there).
+- The nginx demo site on WAN 8443 shows a certificate warning: the lab
+  certificates contain the internal names and addresses, not the public
+  IP.
+- Changing `network.domain` needs a new PKI (procedure in
+  [Operations](#day-to-day)).
+- The mail server is internal by design: it delivers for `home.arpa`
+  only and is not reachable from WAN (outgoing mail optionally through a
+  smarthost). Public mail would need a real domain, MX/SPF/DKIM records
+  and a publicly trusted certificate.
 
 ## Development
 
@@ -778,10 +903,10 @@ export YAMLLINT_CONFIG_FILE="$PWD/lint/yamllint.yml"  # yamllint + ansible-lint
 export PATH="$(go -C go run ./cmd/pvelabctl tools install --dev | tr '\n' ':')$PATH"
 (cd go && golangci-lint run ./... && go test -race ./...)
 yamllint -s .
-tofu fmt -check -recursive terraform
+tofu fmt -check -recursive tofu
 export TF_VAR_state_passphrase=not-a-secret-passphrase
-tofu -chdir=terraform init -backend=false && tofu -chdir=terraform validate
-(cd terraform && tflint --init && tflint && tofu test)
+tofu -chdir=tofu init -backend=false && tofu -chdir=tofu validate
+(cd tofu && tflint --init && tflint && tofu test)
 (cd ansible && ansible-lint)
 ```
 
@@ -789,7 +914,7 @@ tofu -chdir=terraform init -backend=false && tofu -chdir=terraform validate
 |---|---|
 | `go/` | `pvelabctl`: `cmd/pvelabctl`, `internal/{cli,config,guest,pve,sshx,tools}` with tests; `internal/guest` holds the helpers Ansible installs on the guests (`pvelabctl guest ...`) |
 | `config/` | `infrastructure.yml`, `opnsense-config.xml`, `portainer-agent-stack.yml` |
-| `terraform/` | `versions.tf`, `providers.tf`, `variables.tf`, `locals.tf`, `containers.tf`, `vms.tf`, `inventory.tf`, `outputs.tf`, `tests/` (mocked providers) |
+| `tofu/` | `versions.tf`, `providers.tf`, `variables.tf`, `locals.tf`, `containers.tf`, `vms.tf`, `inventory.tf`, `outputs.tf`, `tests/` (mocked providers) |
 | `ansible/` | `playbooks/site.yml`, `playbooks/renew-certs.yml`, `inventory/`, roles (`vault`, `pki_cert`, `pki_trust`, `freeradius`, `unifi`, `mail`, `mimir`, `loki`, `alloy_gateway`, `alloy_agent`, `grafana`, ...) |
 | `.github/workflows/` | `ci.yml`, `deploy.yml`, `renew-certs.yml`, `release.yml` |
 | `ci/gitlab-ci.yml` | GitLab CI fallback |

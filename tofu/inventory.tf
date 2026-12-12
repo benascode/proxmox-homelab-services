@@ -29,6 +29,10 @@ locals {
     all = {
       vars = {
         dns_domain                   = local.dns_domain
+        lab_opnsense_lan_address     = local.opnsense_lan_address
+        lab_lan_network              = local.lan_network
+        lab_dmz_network              = local.dmz_network
+        lab_vpn_network              = local.vpn_network
         ansible_ssh_private_key_file = var.ansible_ssh_key_file
         ansible_python_interpreter   = "/usr/bin/python3"
         # Trust on first use per guest; known_hosts.tf forgets the key of a

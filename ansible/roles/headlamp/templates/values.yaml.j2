@@ -1,5 +1,8 @@
 # {{ ansible_managed }}
 # Helm values of Headlamp {{ headlamp_version }}.
+# The pod acts with the token of the logged-in user (see headlamp_accounts).
+clusterRoleBinding:
+  create: false
 service:
   type: NodePort
   nodePort: {{ headlamp_node_port }}

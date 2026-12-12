@@ -305,3 +305,74 @@ func TestInstallRejectsBadBundleBeforeChanges(t *testing.T) {
 		t.Fatalf("API called before the bundle was verified: %v", f.calls)
 	}
 }
+
+// expiredLeaf signs a leaf for 127.0.0.1 that expired a minute ago (the
+// test CAs are valid from an hour ago).
+func expiredLeaf(t *testing.T, key *ecdsa.PrivateKey, ca *x509.Certificate, caKey crypto.Signer) *x509.Certificate {
+	t.Helper()
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: "opnsense"},
+		NotBefore: time.Now().Add(-30 * time.Minute), NotAfter: time.Now().Add(-time.Minute),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca, &key.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crt, _ := x509.ParseCertificate(der)
+	return crt
+}
+
+func TestExpiredLabCertificateOnlyForRenewal(t *testing.T) {
+	rootKey, leafKey := newKey(t), newKey(t)
+	root := certFor(t, rootKey, nil, nil, true, "Lab Root")
+	pool := x509.NewCertPool()
+	pool.AddCert(root)
+	srv := startTLS(t, (&fakeOPNsense{}).handler(t), []*x509.Certificate{expiredLeaf(t, leafKey, root, rootKey)}, leafKey)
+
+	strict, _ := NewClient(srv.URL, testKey, testSecret, pool, nil)
+	if _, _, err := strict.ServedLeaf(t.Context()); err == nil {
+		t.Fatal("expired certificate accepted without AllowExpired")
+	}
+	renew, _ := NewClient(srv.URL, testKey, testSecret, pool, nil)
+	renew.AllowExpired = true
+	if _, _, err := renew.ServedLeaf(t.Context()); err != nil || !renew.ServedExpired() {
+		t.Fatalf("expired lab certificate refused for renewal: %v", err)
+	}
+	wrongIP, _ := NewClient(srv.URL, testKey, testSecret, pool, []string{"10.10.10.1"})
+	wrongIP.AllowExpired = true
+	if _, _, err := wrongIP.ServedLeaf(t.Context()); err == nil {
+		t.Fatal("expired certificate for another address accepted")
+	}
+
+	// Expired and from another CA: still refused.
+	otherKey := newKey(t)
+	other := certFor(t, otherKey, nil, nil, true, "Other Root")
+	srv2 := startTLS(t, (&fakeOPNsense{}).handler(t), []*x509.Certificate{expiredLeaf(t, leafKey, other, otherKey)}, leafKey)
+	foreign, _ := NewClient(srv2.URL, testKey, testSecret, pool, nil)
+	foreign.AllowExpired = true
+	if _, _, err := foreign.ServedLeaf(t.Context()); err == nil || foreign.ServedExpired() {
+		t.Fatal("expired certificate of another CA accepted")
+	}
+
+	// Expired leaf from an intermediate that has expired as well: refused
+	// (the rewound check time must not cover the issuers).
+	intKey := newKey(t)
+	itmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: "Old Intermediate"},
+		NotBefore: time.Now().Add(-2 * time.Hour), NotAfter: time.Now().Add(-30 * time.Second),
+		BasicConstraintsValid: true, IsCA: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	ider, err := x509.CreateCertificate(rand.Reader, itmpl, root, &intKey.PublicKey, rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inter, _ := x509.ParseCertificate(ider)
+	srv3 := startTLS(t, (&fakeOPNsense{}).handler(t), []*x509.Certificate{expiredLeaf(t, leafKey, inter, intKey), inter}, leafKey)
+	oldChain, _ := NewClient(srv3.URL, testKey, testSecret, pool, nil)
+	oldChain.AllowExpired = true
+	if _, _, err := oldChain.ServedLeaf(t.Context()); err == nil || oldChain.ServedExpired() {
+		t.Fatal("expired leaf with an expired intermediate accepted")
+	}
+}

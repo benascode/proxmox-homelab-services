@@ -1,0 +1,31 @@
+# {{ ansible_managed }}
+# Log-in accounts of Headlamp: read-only and admin. Tokens are short-lived
+# (kubectl create token), no long-lived token secrets. Objects with the
+# label that are no longer listed are deleted (kubectl apply --prune).
+{% for sa in headlamp_accounts %}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ sa.name }}
+  namespace: {{ headlamp_namespace }}
+  labels:
+    {{ headlamp_accounts_label }}: "true"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  # The role is part of the name: roleRef cannot change, a new role means
+  # a new binding (the old one is pruned).
+  name: {{ sa.name }}-{{ sa.cluster_role }}
+  labels:
+    {{ headlamp_accounts_label }}: "true"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ sa.cluster_role }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ sa.name }}
+    namespace: {{ headlamp_namespace }}
+{% endfor %}

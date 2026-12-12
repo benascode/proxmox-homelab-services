@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -39,6 +40,13 @@ type Client struct {
 	// API secret). Only until the lab certificate is installed: afterwards
 	// a leaked config ISO must not identify the firewall any more.
 	AllowInitial bool
+	// AllowExpired accepts a lab certificate whose only fault is that it
+	// has expired (chain and names valid at its last valid second). Only
+	// for renewing the web GUI certificate: without it an expired
+	// certificate would lock out the renewal that replaces it.
+	AllowExpired bool
+	// servedExpired records that such a certificate was accepted.
+	servedExpired atomic.Bool
 	// CertNames are DNS names a new web GUI certificate must contain
 	// (checked before it is installed; not needed for the connection).
 	CertNames []string
@@ -106,11 +114,32 @@ func (c *Client) verify(cs tls.ConnectionState) error {
 		for _, ic := range cs.PeerCertificates[1:] {
 			opts.Intermediates.AddCert(ic)
 		}
-		if _, err := leaf.Verify(opts); err == nil {
+		_, err := leaf.Verify(opts)
+		expired := false
+		if c.AllowExpired && isExpired(err) && time.Now().After(leaf.NotAfter) {
+			// Same check at the last second the leaf was valid: only the
+			// expiry may be wrong.
+			// The issuers must be valid today, and the leaf expired at
+			// most expiredGrace ago (the renewal runs weekly).
+			opts.CurrentTime = leaf.NotAfter.Add(-time.Second)
+			var chains [][]*x509.Certificate
+			chains, err = leaf.Verify(opts)
+			if err == nil && time.Since(leaf.NotAfter) > expiredGrace {
+				err = fmt.Errorf("the lab certificate expired more than %s ago", expiredGrace)
+			}
+			if err == nil && !issuersValidNow(chains) {
+				err = errors.New("an issuer of the expired lab certificate is not valid today")
+			}
+			expired = err == nil
+		}
+		if err == nil {
 			for _, ip := range c.ServerIPs {
 				if err := leaf.VerifyHostname(ip); err != nil {
 					return err
 				}
+			}
+			if expired {
+				c.servedExpired.Store(true)
 			}
 			return nil
 		}
@@ -120,6 +149,38 @@ func (c *Client) verify(cs tls.ConnectionState) error {
 	}
 	return fmt.Errorf("server certificate %q is neither from the lab PKI nor the initial one", leaf.Subject.CommonName)
 }
+
+// expiredGrace limits how long after its expiry a lab certificate is
+// still accepted for its renewal.
+const expiredGrace = 180 * 24 * time.Hour
+
+// issuersValidNow reports whether one chain has every certificate above
+// the leaf valid at the current time.
+func issuersValidNow(chains [][]*x509.Certificate) bool {
+	now := time.Now()
+	for _, ch := range chains {
+		ok := true
+		for _, c := range ch[1:] {
+			if now.Before(c.NotBefore) || now.After(c.NotAfter) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+func isExpired(err error) bool {
+	var inv x509.CertificateInvalidError
+	return errors.As(err, &inv) && inv.Reason == x509.Expired
+}
+
+// ServedExpired reports whether an expired lab certificate was accepted
+// (AllowExpired) on a connection of this client.
+func (c *Client) ServedExpired() bool { return c.servedExpired.Load() }
 
 // IsInitial reports whether leaf is the initial web GUI certificate (its
 // key derives from the API secret).

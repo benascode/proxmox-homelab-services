@@ -11,7 +11,7 @@ import (
 const (
 	pgMajor = "19"
 	// stateDB is the database of the OpenTofu pg backend; the backend
-	// creates its schema ("homelab", see terraform/versions.tf) in it.
+	// creates its schema ("homelab", see tofu/versions.tf) in it.
 	stateDB = "tofu_state"
 	// stateRole owns the database; the CI users act as this role.
 	stateRole = "tofu"

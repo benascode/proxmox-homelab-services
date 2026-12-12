@@ -44,13 +44,25 @@ opnsense:
   memory: 4096
   cores: 2
   disk_size: 32
-  lan_address: "10.10.10.1"        # Web GUI, DNS resolver of the LAN
+  lan_address: "10.10.10.1"        # Web GUI, DNS resolver of the LAN (network: the bridge with this subnet)
+  dmz_address: "10.10.20.1/24"     # Gateway and DNS resolver of the DMZ
+  dmz_bridge: "vmbr2"
+  # wan_bridge: "vmbr0"            # host uplink bridge (default vmbr0)
   dns_names: ["opnsense"]
+  # VPN for administration (WireGuard server in opnsense-config.xml; keys
+  # in the local secrets, "pvelabctl wireguard keys"). The only way to the
+  # Proxmox host, RDP and the lab UIs from outside (see SECURITY in the
+  # README); the host routes the tunnel network via the firewall.
+  wireguard:
+    network: "10.10.30.0/24"       # firewall 10.10.30.1
+    port: 51820                    # UDP on the WAN address
+    peer_address: "10.10.30.2"     # admin peer ("pvelabctl wireguard client-config")
+    routes: ["10.10.10.0/24", "10.10.20.0/24"]   # LAN and DMZ through the tunnel
 
 # --- Backups (vzdump job created by "pvelabctl pve backup-job") ---
 # Guests whose data OpenTofu cannot recreate: the runner (state database
-# and its daily dumps) and Vault (PKI, Raft snapshots, unseal key and root
-# token). Use a storage outside this host (NFS/CIFS share, Proxmox Backup
+# and its daily dumps), Vault (PKI, Raft snapshots, unseal key and root
+# token), Mimir and Loki (metric and log history). Use a storage outside this host (NFS/CIFS share, Proxmox Backup
 # Server) with "backup" content; "local" only protects against mistakes,
 # not against a lost disk.
 backup:
@@ -58,7 +70,7 @@ backup:
   schedule: "02:30"
   keep_daily: 7
   keep_weekly: 4
-  vmids: [10011, 10160]
+  vmids: [10011, 10160, 10152, 10153]
 
 # --- Self-hosted CI runner (created by "pvelabctl pve runner") ---
 runner:
@@ -80,12 +92,12 @@ runner:
 # "groups" become Ansible inventory groups; ansible/playbooks/site.yml maps
 # groups to roles. Every guest except the gateway also gets the Alloy agent.
 containers:
-  # Observability: OTLP / log gateway (Proxmox and all agents send here)
-  alloy_gateway_01:
+  # Observability: Grafana (LAN only; https://grafana.home.arpa)
+  grafana_01:
     vmid: 10150
-    hostname: "alloy-gw-lxc"
-    groups: ["alloy_gateway"]           # Ansible inventory groups
-    dns_names: ["alloy"]
+    hostname: "grafana-lxc"
+    groups: ["grafana"]           # Ansible inventory groups
+    dns_names: ["grafana"]
     template: "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
     cores: 1
     memory: 1024
@@ -93,9 +105,22 @@ containers:
     ip_address: "10.10.10.150/24"
     gw: "10.10.10.1"
 
+  # Observability: OTLP / log gateway (Proxmox and all agents send here)
+  alloy_gateway_01:
+    vmid: 10151
+    hostname: "alloy-gw-lxc"
+    groups: ["alloy_gateway"]           # Ansible inventory groups
+    dns_names: ["alloy"]
+    template: "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
+    cores: 1
+    memory: 1024
+    bridge: "vmbr1"
+    ip_address: "10.10.10.151/24"
+    gw: "10.10.10.1"
+
   # Observability: metrics storage
   mimir_01:
-    vmid: 10151
+    vmid: 10152
     hostname: "mimir-lxc"
     groups: ["mimir"]           # Ansible inventory groups
     dns_names: ["mimir"]
@@ -104,12 +129,13 @@ containers:
     memory: 2048
     disk_size: 16
     bridge: "vmbr1"
-    ip_address: "10.10.10.151/24"
+    ip_address: "10.10.10.152/24"
     gw: "10.10.10.1"
+    protection: true                 # data OpenTofu cannot recreate: no deletion
 
   # Observability: log storage
   loki_01:
-    vmid: 10152
+    vmid: 10153
     hostname: "loki-lxc"
     groups: ["loki"]           # Ansible inventory groups
     dns_names: ["loki"]
@@ -118,8 +144,9 @@ containers:
     memory: 1024
     disk_size: 16
     bridge: "vmbr1"
-    ip_address: "10.10.10.152/24"
+    ip_address: "10.10.10.153/24"
     gw: "10.10.10.1"
+    protection: true                 # data OpenTofu cannot recreate: no deletion
 
   # PKI: Vault with root and intermediate CA (https://10.10.10.160:8200)
   vault_01:
@@ -133,6 +160,7 @@ containers:
     bridge: "vmbr1"
     ip_address: "10.10.10.160/24"
     gw: "10.10.10.1"
+    protection: true                 # data OpenTofu cannot recreate: no deletion
 
   # RADIUS: WPA-Enterprise (PEAP/TTLS) for the access points
   radius_01:
@@ -188,19 +216,6 @@ containers:
     ip_address: "10.10.20.100/24"
     gw: "10.10.20.1"
 
-  # Visualization & Dashboards
-  grafana_01:
-    vmid: 20150
-    hostname: "grafana-lxc"
-    groups: ["grafana"]           # Ansible inventory groups
-    dns_names: ["grafana"]
-    template: "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
-    cores: 1
-    memory: 1024
-    bridge: "vmbr2"
-    ip_address: "10.10.20.150/24"
-    gw: "10.10.20.1"
-
   # Docker Swarm: manager (Portainer CE on https://portainer.home.arpa:9443)
   swarm_manager_01:
     vmid: 10118
@@ -237,7 +252,7 @@ virtual_machines:
     groups: ["clients"]           # Ansible inventory groups
     dns_names: ["desktop"]
     target_template: 100        # Existing PVE Template ID (Debian Cloud-Init)
-    cores: 2                    # XFCE desktop via RDP (WAN 3389)
+    cores: 2                    # XFCE desktop via RDP (LAN / VPN)
     memory: 4096
     disk_size: 32
     bridge: "vmbr1"

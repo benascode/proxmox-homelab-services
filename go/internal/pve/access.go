@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -80,6 +81,18 @@ func (c *Client) EnsureUserWithToken(ctx context.Context, user, role, tokenName 
 	return tok, nil
 }
 
+// TokenLifetime is the validity of a new or regenerated API token: it is
+// renewed with "pvelabctl pve user --rotate" (then the deploy secret).
+const TokenLifetime = 365 * 24 * time.Hour
+
+func tokenParams(extra url.Values) url.Values {
+	v := url.Values{"expire": {strconv.FormatInt(time.Now().Add(TokenLifetime).Unix(), 10)}}
+	for k, x := range extra {
+		v[k] = x
+	}
+	return v
+}
+
 func (c *Client) ensureToken(ctx context.Context, user, tokenName string, rotate bool) (Token, error) {
 	path := "/access/users/" + user + "/token/" + tokenName
 	var info struct {
@@ -90,7 +103,7 @@ func (c *Client) ensureToken(ctx context.Context, user, tokenName string, rotate
 	switch {
 	case NotFound(err):
 		var tok Token
-		return tok, c.Post(ctx, path, url.Values{"privsep": {"1"}}, &tok)
+		return tok, c.Post(ctx, path, tokenParams(url.Values{"privsep": {"1"}}), &tok)
 	case err != nil:
 		return Token{}, err
 	case info.Privsep == 0:
@@ -99,7 +112,7 @@ func (c *Client) ensureToken(ctx context.Context, user, tokenName string, rotate
 			return Token{}, err
 		}
 		var tok Token
-		return tok, c.Post(ctx, path, url.Values{"privsep": {"1"}}, &tok)
+		return tok, c.Post(ctx, path, tokenParams(url.Values{"privsep": {"1"}}), &tok)
 	case !rotate && expired(info.Expire):
 		return Token{}, fmt.Errorf("token %s!%s has expired - run \"pve user --rotate\"", user, tokenName)
 	case !rotate:
@@ -107,7 +120,7 @@ func (c *Client) ensureToken(ctx context.Context, user, tokenName string, rotate
 	}
 	// Regenerate in place: settings stay, no window without a token.
 	var tok Token
-	err = c.Do(ctx, "PUT", path, url.Values{"regenerate": {"1"}}, &tok)
+	err = c.Do(ctx, "PUT", path, tokenParams(url.Values{"regenerate": {"1"}}), &tok)
 	if err == nil || !unsupportedParam(err, "regenerate") {
 		return tok, err
 	}
@@ -115,7 +128,7 @@ func (c *Client) ensureToken(ctx context.Context, user, tokenName string, rotate
 	if err := c.Delete(ctx, path, nil); err != nil {
 		return Token{}, err
 	}
-	return tok, c.Post(ctx, path, url.Values{"privsep": {"1"}}, &tok)
+	return tok, c.Post(ctx, path, tokenParams(url.Values{"privsep": {"1"}}), &tok)
 }
 
 func expired(epoch int64) bool { return epoch > 0 && epoch < time.Now().Unix() }
@@ -185,6 +198,8 @@ func (c *Client) RegisterOTelMetricServer(ctx context.Context, m MetricServer) e
 		"otel-protocol":    {m.Protocol},
 		"otel-path":        {m.Path},
 		"otel-compression": {"gzip"},
+		// HTTPS: the host trusts the lab root CA (pvelabctl pve harden).
+		"otel-verify-ssl": {"1"},
 	}
 	path := "/cluster/metrics/server/" + m.ID
 	switch typ {
