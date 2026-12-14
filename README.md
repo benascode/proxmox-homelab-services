@@ -5,24 +5,31 @@
 <p align="center">
   <a href="https://github.com/benascode/proxmox-homelab-services/actions/workflows/ci.yml"><img src="https://github.com/benascode/proxmox-homelab-services/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/go-1.27.5-00ADD8?logo=go&logoColor=white" alt="Go 1.27.5">
-  <img src="https://img.shields.io/badge/opentofu-1.13.11-FFDA18?logo=opentofu&logoColor=black" alt="OpenTofu 1.13.11">
-  <img src="https://img.shields.io/badge/ansible--core-2.22.1-1A1A1A?logo=ansible&logoColor=white" alt="ansible-core 2.22.1">
+  <a href="https://github.com/benascode/proxmox-homelab-services/releases/latest"><img src="https://img.shields.io/github/v/release/benascode/proxmox-homelab-services?sort=semver" alt="Latest release"></a>
+  <a href="https://go.dev/"><img src="https://img.shields.io/badge/go-1.27.5-00ADD8?logo=go&logoColor=white" alt="Go 1.27.5"></a>
+  <a href="https://opentofu.org/"><img src="https://img.shields.io/badge/opentofu-1.13.11-FFDA18?logo=opentofu&logoColor=black" alt="OpenTofu 1.13.11"></a>
+  <a href="https://docs.ansible.com/ansible-core/"><img src="https://img.shields.io/badge/ansible--core-2.22.1-1A1A1A?logo=ansible&logoColor=white" alt="ansible-core 2.22.1"></a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/proxmox%20VE-9.3+-E57000?logo=proxmox&logoColor=white" alt="Proxmox VE 9.3+">
-  <img src="https://img.shields.io/badge/debian-13-A81D33?logo=debian&logoColor=white" alt="Debian 13">
-  <img src="https://img.shields.io/badge/opnsense-firewall-D94F00?logo=opnsense&logoColor=white" alt="OPNsense">
-  <img src="https://img.shields.io/badge/vault-2.2.2-FFEC6E?logo=vault&logoColor=black" alt="Vault 2.2.2">
-  <img src="https://img.shields.io/badge/postgresql-19-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 19">
-  <img src="https://img.shields.io/badge/opentelemetry-OTLP-425CC7?logo=opentelemetry&logoColor=white" alt="OpenTelemetry">
-  <img src="https://img.shields.io/badge/grafana-13.4.0-F46800?logo=grafana&logoColor=white" alt="Grafana 13.4.0">
-  <img src="https://img.shields.io/badge/kubernetes-1.37.4-326CE5?logo=kubernetes&logoColor=white" alt="Kubernetes 1.37.4">
-  <img src="https://img.shields.io/badge/docker-swarm-2496ED?logo=docker&logoColor=white" alt="Docker Swarm">
-  <img src="https://img.shields.io/badge/unifi-10.6.109-0559C9?logo=ubiquiti&logoColor=white" alt="UniFi 10.6.109">
-  <img src="https://img.shields.io/badge/github%20actions-CI%2FCD-2088FF?logo=githubactions&logoColor=white" alt="GitHub Actions">
-  <img src="https://img.shields.io/badge/gitlab%20ci-fallback-FC6D26?logo=gitlab&logoColor=white" alt="GitLab CI">
+  <a href="https://www.proxmox.com/en/products/proxmox-virtual-environment/overview"><img src="https://img.shields.io/badge/proxmox%20VE-9.3%2B-E57000?logo=proxmox&logoColor=white" alt="Proxmox VE 9.3+"></a>
+  <a href="https://www.debian.org/"><img src="https://img.shields.io/badge/debian-13-A81D33?logo=debian&logoColor=white" alt="Debian 13"></a>
+  <a href="https://opnsense.org/"><img src="https://img.shields.io/badge/opnsense-firewall-D94F00?logo=opnsense&logoColor=white" alt="OPNsense"></a>
+  <a href="https://www.wireguard.com/"><img src="https://img.shields.io/badge/wireguard-VPN-88171A?logo=wireguard&logoColor=white" alt="WireGuard VPN"></a>
+  <a href="https://developer.hashicorp.com/vault"><img src="https://img.shields.io/badge/vault-2.2.2-FFEC6E?logo=vault&logoColor=black" alt="Vault 2.2.2"></a>
+  <a href="https://www.postgresql.org/"><img src="https://img.shields.io/badge/postgresql-19-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 19"></a>
+  <a href="https://opentelemetry.io/"><img src="https://img.shields.io/badge/opentelemetry-OTLP-425CC7?logo=opentelemetry&logoColor=white" alt="OpenTelemetry"></a>
+  <a href="https://grafana.com/oss/grafana/"><img src="https://img.shields.io/badge/grafana-13.4.0-F46800?logo=grafana&logoColor=white" alt="Grafana 13.4.0"></a>
+  <a href="https://grafana.com/oss/mimir/"><img src="https://img.shields.io/badge/mimir-3.2.7-F46800?logo=grafana&logoColor=white" alt="Mimir 3.2.7"></a>
+  <a href="https://grafana.com/oss/loki/"><img src="https://img.shields.io/badge/loki-3.7.11-F46800?logo=grafana&logoColor=white" alt="Loki 3.7.11"></a>
+  <a href="https://grafana.com/oss/alloy-opentelemetry-collector/"><img src="https://img.shields.io/badge/alloy-1.22.1-F46800?logo=grafana&logoColor=white" alt="Alloy 1.22.1"></a>
+  <a href="https://kubernetes.io/"><img src="https://img.shields.io/badge/kubernetes-1.37.4-326CE5?logo=kubernetes&logoColor=white" alt="Kubernetes 1.37.4"></a>
+  <a href="https://docs.docker.com/engine/swarm/"><img src="https://img.shields.io/badge/docker-swarm-2496ED?logo=docker&logoColor=white" alt="Docker Swarm"></a>
+  <a href="https://www.freeradius.org/"><img src="https://img.shields.io/badge/freeradius-3.2.11-1F5F99" alt="FreeRADIUS 3.2.11"></a>
+  <a href="https://www.postfix.org/"><img src="https://img.shields.io/badge/postfix-%2B%20dovecot%202.4.5-4B4B4B" alt="Postfix and Dovecot 2.4.5"></a>
+  <a href="https://ui.com/"><img src="https://img.shields.io/badge/unifi-10.6.109-0559C9?logo=ubiquiti&logoColor=white" alt="UniFi 10.6.109"></a>
+  <a href="https://github.com/features/actions"><img src="https://img.shields.io/badge/github%20actions-CI%2FCD-2088FF?logo=githubactions&logoColor=white" alt="GitHub Actions"></a>
+  <a href="https://docs.gitlab.com/ci/"><img src="https://img.shields.io/badge/gitlab%20ci-fallback-FC6D26?logo=gitlab&logoColor=white" alt="GitLab CI"></a>
 </p>
 
 # proxmox-homelab-services
